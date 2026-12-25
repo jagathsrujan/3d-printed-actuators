@@ -10,8 +10,8 @@ ring_pin_diameter_mm: 6.0          # Diameter of fixed outer ring pins (or 6mm r
 eccentricity_mm: 1.5               # Must be < ring_pin_diameter / 2 and avoid undercut
 
 disc_thickness_mm: 10.0
-central_bearing_od_mm: 22.0        # Standard 608ZZ bearing OD (8x22x7)
-central_bearing_id_mm: 8.0
+central_bearing_od_mm: 19.0        # Standard 6800ZZ bearing OD (10x19x5, 2x stacked)
+central_bearing_id_mm: 10.0
 motor_shaft_diameter_mm: 5.0
 motor_shaft_flat_mm: 4.5
 

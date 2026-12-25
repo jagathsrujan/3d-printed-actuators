@@ -12,9 +12,13 @@ sun_teeth: 12
 planet_teeth: 18
 ring_teeth: 48
 num_planets: 3
+sun_profile_shift: 0.30
+planet_profile_shift: -0.30
+ring_profile_shift: -0.30
+tip_shortening_coeff: 0.0
 
 gear_width_mm: 12.0
-housing_wall_mm: 5.0
+housing_wall_mm: 7.5
 motor_shaft_diameter_mm: 5.0
 motor_shaft_flat_mm: 4.5
 motor_bolt_spacing_mm: 31.0        # NEMA 17 standard (31 mm square)

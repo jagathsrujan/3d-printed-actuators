@@ -57,6 +57,10 @@ class PlanetaryConfig:
     output_bolt_diameter_mm: float
     housing_flange_bolt_count: int
     housing_flange_bolt_diameter_mm: float
+    sun_profile_shift: float = 0.0
+    planet_profile_shift: float = 0.0
+    ring_profile_shift: float = 0.0
+    tip_shortening_coeff: float = 0.0
 
     @property
     def gear_ratio(self) -> float:
@@ -87,7 +91,9 @@ class PlanetaryConfig:
                 f"({self.sun_teeth} + {self.ring_teeth}) % {self.num_planets} != 0"
             )
         # Adjacent planet tip collision check
-        planet_tip_radius = 0.5 * self.module_mm * (self.planet_teeth + 2)
+        planet_tip_radius = 0.5 * self.module_mm * (
+            self.planet_teeth + 2.0 * (1.0 + self.planet_profile_shift - self.tip_shortening_coeff)
+        )
         min_center_dist = 2.0 * self.carrier_radius_mm * math.sin(math.pi / self.num_planets)
         if min_center_dist <= 2.0 * planet_tip_radius:
             raise ValueError(
@@ -192,6 +198,12 @@ class HarmonicConfig:
     output_bolt_circle_mm: float
     output_bolt_count: int
     output_bolt_diameter_mm: float
+    addendum_coeff: float = 0.55
+    dedendum_coeff: float = 0.75
+    tooth_backlash_mm: float = 0.15
+    roller_bearing_id_mm: float = 5.0
+    roller_bearing_od_mm: float = 16.0
+    roller_bearing_width_mm: float = 5.0
 
     @property
     def gear_ratio(self) -> float:
@@ -219,7 +231,7 @@ class HarmonicConfig:
             raise ValueError("flexspline_teeth must be an even integer >= 30 for printable strain levels")
         if self.flexspline_wall_thickness_mm < 0.8:
             raise ValueError("flexspline_wall_thickness_mm must be >= 0.8 mm for FDM printability")
-        r_root_circ = 0.5 * self.circular_spline_pitch_diameter_mm + 1.25 * self.module_mm
+        r_root_circ = 0.5 * self.circular_spline_pitch_diameter_mm + self.dedendum_coeff * self.module_mm
         if 0.5 * self.circular_spline_outer_diameter_mm <= r_root_circ + 3.0:
             raise ValueError("circular_spline_outer_diameter_mm is too small for spline teeth + wall")
         if self.flexspline_cup_length_mm <= self.tooth_face_width_mm + self.flexspline_base_thickness_mm:
@@ -266,6 +278,10 @@ class QDD5010Config:
     esc_pcb_width_mm: float
     esc_pcb_length_mm: float
     rear_cover_height_mm: float
+    sun_profile_shift: float = 0.0
+    planet_profile_shift: float = 0.0
+    ring_profile_shift: float = 0.0
+    tip_shortening_coeff: float = 0.0
 
     @property
     def gear_ratio(self) -> float:
@@ -288,7 +304,9 @@ class QDD5010Config:
                 f"QDD planetary assembly constraint violated: "
                 f"({self.sun_teeth} + {self.ring_teeth}) % {self.num_planets} != 0"
             )
-        planet_tip_radius = 0.5 * self.module_mm * (self.planet_teeth + 2)
+        planet_tip_radius = 0.5 * self.module_mm * (
+            self.planet_teeth + 2.0 * (1.0 + self.planet_profile_shift - self.tip_shortening_coeff)
+        )
         min_center_dist = 2.0 * self.carrier_radius_mm * math.sin(math.pi / self.num_planets)
         if min_center_dist <= 2.0 * planet_tip_radius:
             raise ValueError("QDD planets collide; reduce num_planets or adjust teeth counts")

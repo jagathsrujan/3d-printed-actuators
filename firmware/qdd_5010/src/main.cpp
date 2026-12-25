@@ -1,169 +1,501 @@
 /**
- * QDD-5010 Starter Firmware — ST B-G431B-ESC1 + 5010 360KV + MT6701 (ABZ)
+ * QDD-5010 Production Firmware — ST B-G431B-ESC1 + 5010 360KV + MT6701 (ABZ)
  *
- * Verified B-G431B-ESC1 Hardware Mapping:
- *   - 6-PWM Inverter: A_PHASE_UH..A_PHASE_WL (STL180N6F7 40A MOSFETs)
- *   - 3-Shunt Lowside Current Sense: 3 mOhm shunts, internal op-amp gain -64/7
- *   - MT6701 Encoder (1024 PPR ABZ mode):
- *       A -> PB6 (H1/A+)
- *       B -> PB7 (H2/B+)
- *       Z -> PB8 (H3/Z+)
- *   - Onboard CAN Transceiver: PA11 (CAN_RX), PB9 (CAN_TX) -> CANH / CANL pads
+ * Hardware Mapping (verified against ST MB1419 Rev B-01 Schematic & UM2516 Rev 4):
+ *   - 6-PWM Inverter (TIM1): A_PHASE_UH..A_PHASE_WL (STL180N6F7 40A MOSFETs)
+ *   - 3-Shunt Lowside Current Sense: 3 mOhm shunts, internal OPAMP gain -64/7
+ *   - MT6701 Encoder (1024 PPR ABZ -> 4096 CPR) on J8 solder pads:
+ *       J8.1 A+/H1 -> PB6 (TIM4_CH1, AF2, ICFilter=6)
+ *       J8.2 B+/H2 -> PB7 (TIM4_CH2, AF2, ICFilter=6)
+ *       J8.3 Z+/H3 -> PB8 (optional index)
+ *       J8.4 -> 5V_ESC, J8.5 -> GND
+ *   - Onboard CAN Transceiver (TCAN330DCNT U2 + AS11P2TLRQ U1):
+ *       PA11 (CAN_RX), PB9 (CAN_TX), PC11 (A_CAN_SHDN), PC14 (A_CAN_TERM)
+ *   - DMA-sampled Analog Monitors (via _readADCVoltageLowSide, NEVER analogRead):
+ *       PA0  (A_VBUS):        169k / 18k divider (gain 187/18 = 10.3889 V/V)
+ *       PB14 (A_TEMPERATURE): +3.3V -- [10k NTC B=3455K] -- PB14 -- [4.7k] -- GND
+ *   - Serial Console: USART2 (PB3 TX / PB4 RX) via ST-LINK/V2-1 VCP @ 115200 baud
  *
- * Control Law (MIT Cheetah Impedance Mode over Serial Commander / CAN):
- *   tau_motor = (kp * (q_des - q_out) + kd * (dq_des - dq_out) + tau_ff) / GEAR_RATIO
- *   i_q_cmd   = clamp(tau_motor / KT_MOTOR, -CURRENT_LIMIT_A, +CURRENT_LIMIT_A)
+ * Gearbox:
+ *   QDD-5010 zero-undercut planetary (12T sun / 27T planets / 66T ring, m=1.25 mm)
+ *   GEAR_RATIO = 1 + 66/12 = 6.5:1
  *
- * SAFETY FIRST:
- *   Start on a current-limited 12V bench supply (2-3A limit) with the motor unloaded
- *   before connecting a 24V SMPS/LiPo or installing inside the 3D-printed gearbox.
+ * Safety State Machine:
+ *   DISABLED -> CALIBRATING -> DISABLED (coasting Hi-Z) -> ARMED <-> DISABLED
+ *   Any fault latches FAULT (immediate motor.disable() Hi-Z).
  */
 
 #include <Arduino.h>
 #include <SimpleFOC.h>
-#include <SimpleFOCDrivers.h>
-#include <encoders/stm32hwencoder/STM32HWEncoder.h>
+#include <cmath>
+#include <cstdint>
+
+#include "b_g431_fdcan.hpp"
+#include "b_g431_tim4_encoder.hpp"
+#include "mit_protocol.hpp"
+
+#ifndef QDD_CAN_NODE_ID
+#define QDD_CAN_NODE_ID 1
+#endif
+
+#ifndef QDD_CAN_MASTER_ID
+#define QDD_CAN_MASTER_ID 0
+#endif
+
+#ifndef QDD_CAN_ENABLE_TERM
+#define QDD_CAN_ENABLE_TERM 1
+#endif
 
 // ---------------- Actuator Hardware Constants ----------------
 static constexpr int MOTOR_POLE_PAIRS = 7;          // 5010 360KV is 12N14P -> 7 pole pairs
 static constexpr float MOTOR_KV = 360.0f;           // RPM/V
-static constexpr float KT_MOTOR = 8.27f / MOTOR_KV; // ~0.023 N*m/A
-static constexpr float GEAR_RATIO = 9.0f;           // QDD-5010 planetary (10T/35T/80T)
+static constexpr float KT_MOTOR = 8.27f / MOTOR_KV; // ~0.02297 N*m/A (amplitude-invariant FOC)
+static constexpr float GEAR_RATIO = 6.5f;           // QDD-5010 planetary (12T/27T/66T m=1.25)
 
-static constexpr float SUPPLY_VOLTAGE_V = 12.0f;    // Start at 12V; raise to 24V after bring-up
-static constexpr float VOLTAGE_LIMIT_V = 4.0f;      // Safe initial bring-up ceiling
-static constexpr float CURRENT_LIMIT_A = 4.0f;      // Raise gradually up to 15-20A with cooling
-static constexpr int MT6701_ABZ_PPR = 1024;         // Default MT6701 ABZ lines (4096 CPR)
+static constexpr float INITIAL_SUPPLY_VOLTAGE_V = 12.0f; // Updated dynamically from A_VBUS DMA
+static constexpr float VOLTAGE_LIMIT_V = 4.0f;           // Safe initial bring-up ceiling
+static constexpr float CURRENT_LIMIT_A = 4.0f;           // Raise gradually up to 15-20A with cooling
+static constexpr uint32_t MT6701_ABZ_PPR = 1024u;        // 1024 PPR -> 4096 CPR on TIM4
+static constexpr uint32_t TIM4_IC_FILTER = 6u;           // Hardware glitch filter (~140 ns)
 
-// ---------------- SimpleFOC Objects ----------------
+// ---------------- SimpleFOC & Peripheral Objects ----------------
 BLDCMotor motor(MOTOR_POLE_PAIRS);
 BLDCDriver6PWM driver(A_PHASE_UH, A_PHASE_UL, A_PHASE_VH, A_PHASE_VL, A_PHASE_WH, A_PHASE_WL);
 LowsideCurrentSense current_sense(0.003f, -64.0f / 7.0f, A_OP1_OUT, A_OP2_OUT, A_OP3_OUT);
+B_G431_TIM4_Encoder encoder(MT6701_ABZ_PPR, TIM4_IC_FILTER);
+B_G431_FDCAN can_bus;
 
-// STM32 TIM4 Hardware Quadrature Encoder on PB6 (A), PB7 (B), PB8 (Z)
-STM32HWEncoder encoder(MT6701_ABZ_PPR, PB6, PB7, PB8);
+// ---------------- Control & Safety State ----------------
+static qdd::SafetyConfig makeSafetyConfig() {
+  qdd::SafetyConfig cfg = {};
+  cfg.vbus_min_v = 9.0f;
+  cfg.vbus_max_v = 27.5f;
+  cfg.temp_max_c = 80.0f;
+  cfg.overcurrent_a = (CURRENT_LIMIT_A * 1.5f < 25.0f) ? (CURRENT_LIMIT_A * 1.5f) : 25.0f;
+  cfg.overcurrent_samples = 5u;
+  cfg.watchdog_timeout_ms = 250u;
+  return cfg;
+}
 
-// ---------------- MIT Impedance State (Output Shaft Frame) ----------------
-struct MitCommand {
-  float q_des = 0.0f;      // Desired output angle [rad]
-  float dq_des = 0.0f;     // Desired output velocity [rad/s]
-  float kp = 1.5f;         // Virtual spring stiffness [N*m/rad]
-  float kd = 0.08f;        // Virtual damping [N*m*s/rad]
-  float tau_ff = 0.0f;     // Feedforward output torque [N*m]
-  bool enabled = false;
-};
-
-static MitCommand mit_cmd;
+static qdd::SafetySupervisor safety(makeSafetyConfig());
+static qdd::MitCommand mit_cmd = {};
 static float q_zero_offset = 0.0f;
+static float vbus_filtered_v = 0.0f;
+static float temp_filtered_c = 25.0f;
+static bool current_sense_ready = false;
 
-// Serial Commander for instant bench bring-up (115200 baud via ST-LINK VCP)
+static uint32_t last_safety_ms = 0u;
+static uint32_t last_diag_ms = 0u;
+static qdd::ActuatorState prev_reported_state = qdd::ActuatorState::DISABLED;
+static uint8_t prev_reported_faults = qdd::FAULT_NONE;
+
+// ---------------- Helper Functions ----------------
+
+static const char* stateName(qdd::ActuatorState s) {
+  switch (s) {
+    case qdd::ActuatorState::DISABLED:
+      return "DISABLED";
+    case qdd::ActuatorState::CALIBRATING:
+      return "CALIBRATING";
+    case qdd::ActuatorState::ARMED:
+      return "ARMED";
+    case qdd::ActuatorState::FAULT:
+      return "FAULT";
+    default:
+      return "UNKNOWN";
+  }
+}
+
+static void enforceMotorBridgeState() {
+  if (safety.state() == qdd::ActuatorState::ARMED) {
+    if (motor.enabled == 0) {
+      motor.enable();
+    }
+  } else {
+    if (motor.enabled != 0) {
+      motor.target = 0.0f;
+      motor.disable();
+    }
+  }
+}
+
+static void sampleSensorsFromDma(bool seed) {
+  if (!current_sense_ready || current_sense.params == nullptr) {
+    return;
+  }
+  const float vbus_adc = _readADCVoltageLowSide(A_VBUS, current_sense.params);
+  const float temp_adc = _readADCVoltageLowSide(A_TEMPERATURE, current_sense.params);
+  const float vbus_v = qdd::compute_vbus_volts(vbus_adc);
+  const float temp_c = qdd::compute_ntc_temp_c(temp_adc);
+
+  if (seed) {
+    vbus_filtered_v = vbus_v;
+    temp_filtered_c = temp_c;
+  } else {
+    vbus_filtered_v = 0.90f * vbus_filtered_v + 0.10f * vbus_v;
+    temp_filtered_c = 0.90f * temp_filtered_c + 0.10f * temp_c;
+  }
+
+  // Keep driver supply scaling synced to measured DC bus voltage within safe bounds
+  if (vbus_filtered_v >= 9.0f && vbus_filtered_v <= 28.0f) {
+    driver.voltage_power_supply = vbus_filtered_v;
+  }
+}
+
+static void sendMitCanReply() {
+  const float q_out = (motor.shaftAngle() / GEAR_RATIO) - q_zero_offset;
+  const float dq_out = motor.shaftVelocity() / GEAR_RATIO;
+  const float tau_meas = motor.current.q * KT_MOTOR * GEAR_RATIO;
+
+  qdd::MitFeedback fb = {};
+  fb.node_id = static_cast<uint8_t>(QDD_CAN_NODE_ID);
+  fb.p_meas = q_out;
+  fb.v_meas = dq_out;
+  fb.t_meas = tau_meas;
+
+  uint8_t payload[6] = {};
+  qdd::pack_mit_feedback(fb, payload);
+  can_bus.sendMitFeedback(payload);
+}
+
+static void sendDiagCanFrame() {
+  qdd::DiagTelemetry d = {};
+  d.state = safety.state();
+  d.fault_flags = safety.faults();
+  const float vbus_clamped = (vbus_filtered_v < 0.0f) ? 0.0f : (vbus_filtered_v > 65.0f ? 65.0f : vbus_filtered_v);
+  d.vbus_mv = static_cast<uint16_t>(vbus_clamped * 1000.0f + 0.5f);
+  const float temp_clamped = (temp_filtered_c < -50.0f) ? -50.0f : (temp_filtered_c > 200.0f ? 200.0f : temp_filtered_c);
+  d.temp_dc = static_cast<int16_t>(temp_clamped * 10.0f);
+  const float iq_clamped = (motor.current.q < -32.0f) ? -32.0f : (motor.current.q > 32.0f ? 32.0f : motor.current.q);
+  d.iq_ma = static_cast<int16_t>(iq_clamped * 1000.0f);
+
+  uint8_t payload[8] = {};
+  qdd::pack_diag_frame(d, payload);
+  can_bus.sendDiagnosticFrame(payload);
+}
+
+static void updateStatusLed(uint32_t now_ms) {
+  bool led_on = false;
+  switch (safety.state()) {
+    case qdd::ActuatorState::DISABLED:
+      // Slow 1 Hz heartbeat (100 ms pulse)
+      led_on = (now_ms % 1000u) < 100u;
+      break;
+    case qdd::ActuatorState::CALIBRATING:
+      // Fast 10 Hz blink
+      led_on = ((now_ms / 50u) % 2u) == 0u;
+      break;
+    case qdd::ActuatorState::ARMED:
+      // Solid ON
+      led_on = true;
+      break;
+    case qdd::ActuatorState::FAULT: {
+      // Double-flash fault indicator every 1 s
+      const uint32_t phase = now_ms % 1000u;
+      led_on = (phase < 100u) || (phase >= 200u && phase < 300u);
+      break;
+    }
+  }
+  // MB1419 Sheet 4: D4 (LED_RED) on PC6 is active-high via R28 (510 Ohm) to GND
+  digitalWrite(LED_BUILTIN, led_on ? HIGH : LOW);
+}
+
+// ---------------- Serial Commander (115200 baud via ST-LINK VCP) ----------------
 // Commands:
-//   E1 / E0  -> Enable / Disable impedance output
-//   P<rad>   -> Set desired output position q_des [rad]
+//   E1 / E0  -> Arm (bench mode, watchdog off) / Disarm (Hi-Z)
+//   C        -> Clear recoverable faults (if VBUS & NTC are healthy)
+//   P<rad>   -> Set desired output position p_des [rad]
+//   V<rad/s> -> Set desired output velocity v_des [rad/s]
 //   K<val>   -> Set virtual spring Kp [N*m/rad]
 //   D<val>   -> Set virtual damping Kd [N*m*s/rad]
-//   F<Nm>    -> Set feedforward torque tau_ff [N*m]
+//   F<Nm>    -> Set feedforward torque t_ff [N*m]
 //   Z        -> Zero output angle at current position
+//   S        -> Print live status (state, faults, VBUS, NTC, q, dq, Iq)
 Commander commander(Serial);
 
-void onEnable(char* cmd) {
-  mit_cmd.enabled = (atoi(cmd) != 0);
-  if (!mit_cmd.enabled) {
-    motor.target = 0.0f;
-  }
-  Serial.print("MIT enabled=");
-  Serial.println(mit_cmd.enabled ? 1 : 0);
+static void printStatus() {
+  const float q_out = (motor.shaftAngle() / GEAR_RATIO) - q_zero_offset;
+  const float dq_out = motor.shaftVelocity() / GEAR_RATIO;
+  Serial.print("STATE=");
+  Serial.print(stateName(safety.state()));
+  Serial.print(" FAULTS=0x");
+  Serial.print(safety.faults(), HEX);
+  Serial.print(" VBUS=");
+  Serial.print(vbus_filtered_v, 2);
+  Serial.print("V TEMP=");
+  Serial.print(temp_filtered_c, 1);
+  Serial.print("C Q=");
+  Serial.print(q_out, 3);
+  Serial.print("rad DQ=");
+  Serial.print(dq_out, 2);
+  Serial.print("rad/s IQ=");
+  Serial.print(motor.current.q, 2);
+  Serial.println("A");
 }
-void onPos(char* cmd) { commander.scalar(&mit_cmd.q_des, cmd); }
+
+void onEnable(char* cmd) {
+  const bool want_arm = (atoi(cmd) != 0);
+  if (want_arm) {
+    // Bench Serial arming disables the 250 ms CAN watchdog so manual testing is ergonomic
+    if (safety.requestArm(millis(), vbus_filtered_v, temp_filtered_c, false)) {
+      mit_cmd.p_des = (motor.shaftAngle() / GEAR_RATIO) - q_zero_offset;
+      mit_cmd.v_des = 0.0f;
+      mit_cmd.t_ff = 0.0f;
+      if (mit_cmd.kp == 0.0f && mit_cmd.kd == 0.0f) {
+        mit_cmd.kp = 1.5f;
+        mit_cmd.kd = 0.08f;
+      }
+      enforceMotorBridgeState();
+      Serial.println("ARMED (Serial bench mode)");
+    } else {
+      Serial.print("ARM REJECTED: state=");
+      Serial.print(stateName(safety.state()));
+      Serial.print(" faults=0x");
+      Serial.println(safety.faults(), HEX);
+    }
+  } else {
+    safety.requestDisarm();
+    enforceMotorBridgeState();
+    Serial.println("DISABLED (Hi-Z)");
+  }
+}
+
+void onClearFaults(char* /*cmd*/) {
+  if (safety.clearFaults(vbus_filtered_v, temp_filtered_c)) {
+    Serial.println("Faults cleared -> DISABLED");
+  } else {
+    Serial.print("Cannot clear faults: faults=0x");
+    Serial.print(safety.faults(), HEX);
+    Serial.print(" VBUS=");
+    Serial.print(vbus_filtered_v, 2);
+    Serial.print("V TEMP=");
+    Serial.print(temp_filtered_c, 1);
+    Serial.println("C");
+  }
+}
+
+void onPos(char* cmd) { commander.scalar(&mit_cmd.p_des, cmd); }
+void onVel(char* cmd) { commander.scalar(&mit_cmd.v_des, cmd); }
 void onKp(char* cmd) { commander.scalar(&mit_cmd.kp, cmd); }
 void onKd(char* cmd) { commander.scalar(&mit_cmd.kd, cmd); }
-void onTauFF(char* cmd) { commander.scalar(&mit_cmd.tau_ff, cmd); }
+void onTauFF(char* cmd) { commander.scalar(&mit_cmd.t_ff, cmd); }
 void onZero(char* /*cmd*/) {
   q_zero_offset = motor.shaftAngle() / GEAR_RATIO;
-  mit_cmd.q_des = 0.0f;
+  mit_cmd.p_des = 0.0f;
   Serial.println("Zeroed output shaft angle.");
 }
+void onStatus(char* /*cmd*/) { printStatus(); }
+
+// ---------------- CAN Frame Dispatch ----------------
+
+static void pollAndHandleCan(uint32_t now_ms) {
+  uint8_t rx_buf[8] = {};
+  while (can_bus.pollRx(rx_buf)) {
+    const qdd::MitDecodedRx decoded = qdd::decode_mit_rx_frame(rx_buf);
+    if (decoded.kind == qdd::MitRxKind::Special) {
+      switch (decoded.special) {
+        case qdd::MitSpecialCmd::EnterMotorMode:
+          if (safety.requestArm(now_ms, vbus_filtered_v, temp_filtered_c, true)) {
+            // Start with zero torque until host streams an impedance command
+            mit_cmd.p_des = (motor.shaftAngle() / GEAR_RATIO) - q_zero_offset;
+            mit_cmd.v_des = 0.0f;
+            mit_cmd.kp = 0.0f;
+            mit_cmd.kd = 0.0f;
+            mit_cmd.t_ff = 0.0f;
+            enforceMotorBridgeState();
+          }
+          sendMitCanReply();
+          break;
+        case qdd::MitSpecialCmd::ExitMotorMode:
+          safety.requestDisarm();
+          if (safety.state() == qdd::ActuatorState::FAULT) {
+            safety.clearFaults(vbus_filtered_v, temp_filtered_c);
+          }
+          enforceMotorBridgeState();
+          sendMitCanReply();
+          break;
+        case qdd::MitSpecialCmd::ZeroSensor:
+          q_zero_offset = motor.shaftAngle() / GEAR_RATIO;
+          mit_cmd.p_des = 0.0f;
+          sendMitCanReply();
+          break;
+        default:
+          break;
+      }
+    } else if (decoded.kind == qdd::MitRxKind::Impedance) {
+      mit_cmd = decoded.cmd;
+      safety.feedWatchdog(now_ms);
+      sendMitCanReply();
+    }
+  }
+}
+
+// ---------------- Arduino Entry Points ----------------
 
 void setup() {
+  pinMode(LED_BUILTIN, OUTPUT);
+  digitalWrite(LED_BUILTIN, LOW);
+
   Serial.begin(115200);
   SimpleFOCDebug::enable(&Serial);
-  delay(500);
-  Serial.println("\n=== QDD-5010 FOC + MIT Impedance Bring-up ===");
+  delay(300);
+  Serial.println("\n=== QDD-5010 Production FOC + MIT CAN Firmware (6.5:1) ===");
 
-  // 1. Hardware encoder init
+  // 1. Native STM32G431 TIM4 hardware quadrature encoder on PB6/PB7
   encoder.init();
+  if (!encoder.isInitialized()) {
+    Serial.println("ERROR: TIM4 encoder init failed!");
+    safety.latchFault(qdd::FAULT_ENCODER);
+  }
   motor.linkSensor(&encoder);
 
-  // 2. 6-PWM driver init
-  driver.voltage_power_supply = SUPPLY_VOLTAGE_V;
+  // 2. 6-PWM TIM1 inverter driver init
+  driver.voltage_power_supply = INITIAL_SUPPLY_VOLTAGE_V;
   driver.voltage_limit = VOLTAGE_LIMIT_V;
-  driver.pwm_frequency = 25000;  // 25 kHz silent ultrasonic PWM
+  driver.pwm_frequency = 25000;
   if (!driver.init()) {
-    Serial.println("ERROR: Driver init failed!");
-    while (true) delay(1000);
+    Serial.println("ERROR: 6-PWM driver init failed!");
+    safety.latchFault(qdd::FAULT_FOC_INIT);
   }
   motor.linkDriver(&driver);
 
-  // 3. 3-shunt lowside current sense init
+  // 3. 3-shunt lowside current sense init (PCB-hardwired shunts -> skip_align = true)
   current_sense.linkDriver(&driver);
-  if (!current_sense.init()) {
-    Serial.println("ERROR: Current sense init failed!");
-    while (true) delay(1000);
+  current_sense.skip_align = true;
+  if (safety.faults() == qdd::FAULT_NONE) {
+    if (!current_sense.init()) {
+      Serial.println("ERROR: Current sense init failed!");
+      safety.latchFault(qdd::FAULT_FOC_INIT);
+    } else {
+      current_sense_ready = true;
+      motor.linkCurrentSense(&current_sense);
+    }
   }
-  motor.linkCurrentSense(&current_sense);
 
-  // 4. FOC current-mode torque control configuration
+  // 4. Settle DMA ADC1 readings for VBUS & NTC (NEVER call analogRead after current_sense.init!)
+  if (current_sense_ready) {
+    delay(20);
+    sampleSensorsFromDma(true);
+    for (int i = 0; i < 15; ++i) {
+      delay(2);
+      sampleSensorsFromDma(false);
+    }
+    Serial.print("Measured VBUS=");
+    Serial.print(vbus_filtered_v, 2);
+    Serial.print("V, Board NTC=");
+    Serial.print(temp_filtered_c, 1);
+    Serial.println("C");
+  }
+
+  // 5. Initialize FDCAN1 AFTER current_sense.init() (b_g431_mcu.cpp calls HAL_Init())
+  if (!can_bus.init(static_cast<uint8_t>(QDD_CAN_NODE_ID),
+                    static_cast<uint16_t>(QDD_CAN_MASTER_ID),
+                    QDD_CAN_ENABLE_TERM != 0)) {
+    Serial.println("WARNING: FDCAN1 init failed! Serial Commander remains active.");
+  } else {
+    Serial.print("FDCAN1 ready @ 1 Mbps (node_id=");
+    Serial.print(QDD_CAN_NODE_ID);
+    Serial.print(", master_id=");
+    Serial.print(QDD_CAN_MASTER_ID);
+    Serial.print(", term=");
+    Serial.print(QDD_CAN_ENABLE_TERM ? "ON" : "OFF");
+    Serial.println(")");
+  }
+
+  // 6. Configure FOC torque/current controller with safe 5010 360KV parameters
   motor.foc_modulation = FOCModulationType::SpaceVectorPWM;
   motor.torque_controller = TorqueControlType::foc_current;
   motor.controller = MotionControlType::torque;
-  motor.voltage_sensor_align = 1.5f;  // Gentle alignment voltage for low-R 5010 motor
+  motor.voltage_sensor_align = 0.4f;  // ~1.6-2.5A on 0.15-0.25 Ohm 5010 stator (safe for 3A PSU)
   motor.current_limit = CURRENT_LIMIT_A;
   motor.voltage_limit = VOLTAGE_LIMIT_V;
 
-  // Conservative starter current-loop PID gains (tune on bench with Serial plotter)
-  motor.PID_current_q.P = 1.2f;
-  motor.PID_current_q.I = 120.0f;
-  motor.PID_current_d.P = 1.2f;
-  motor.PID_current_d.I = 120.0f;
-  motor.LPF_current_q.Tf = 0.002f;
-  motor.LPF_current_d.Tf = 0.002f;
+  // Physically derived ~500 Hz starter current-loop gains for 5010 (~0.1 Ohm, ~35 uH)
+  motor.PID_current_q.P = 0.15f;
+  motor.PID_current_q.I = 150.0f;
+  motor.PID_current_d.P = 0.15f;
+  motor.PID_current_d.I = 150.0f;
+  motor.LPF_current_q.Tf = 0.001f;
+  motor.LPF_current_d.Tf = 0.001f;
+  motor.LPF_velocity.Tf = 0.003f;
 
   motor.useMonitoring(Serial);
-  motor.init();
-  if (!motor.initFOC()) {
-    Serial.println("ERROR: FOC alignment failed! Check MT6701 magnet gap (1.0-1.5 mm) & ABZ wiring.");
-    while (true) delay(1000);
+
+  // 7. Run sensor/FOC calibration only if hardware & VBUS/NTC checks pass
+  safety.update(millis(), vbus_filtered_v, temp_filtered_c, 0.0f);
+  if (safety.beginCalibration()) {
+    updateStatusLed(millis());
+    motor.init();
+    const bool foc_ok = (motor.initFOC() != 0);
+    safety.finishCalibration(foc_ok);
+    if (!foc_ok) {
+      Serial.println("ERROR: FOC alignment failed! Check MT6701 magnet gap (1.0-1.5 mm) & J8 ABZ wiring.");
+    } else {
+      q_zero_offset = motor.shaftAngle() / GEAR_RATIO;
+      Serial.println("FOC calibration complete -> DISABLED (Hi-Z).");
+    }
+  } else {
+    Serial.print("Skipping FOC calibration due to pre-check fault: 0x");
+    Serial.println(safety.faults(), HEX);
   }
 
-  q_zero_offset = motor.shaftAngle() / GEAR_RATIO;
+  // Always start in safe Hi-Z DISABLED (or FAULT) state until explicitly armed
+  motor.disable();
+  enforceMotorBridgeState();
 
-  commander.add('E', onEnable, "Enable MIT control (0/1)");
+  // 8. Register Serial bench Commander
+  commander.add('E', onEnable, "Arm/Disarm bench mode (1/0)");
+  commander.add('C', onClearFaults, "Clear recoverable faults");
   commander.add('P', onPos, "Target output angle [rad]");
+  commander.add('V', onVel, "Target output velocity [rad/s]");
   commander.add('K', onKp, "Spring Kp [N*m/rad]");
   commander.add('D', onKd, "Damper Kd [N*m*s/rad]");
   commander.add('F', onTauFF, "Feedforward torque [N*m]");
   commander.add('Z', onZero, "Zero output position");
+  commander.add('S', onStatus, "Print live telemetry & faults");
 
-  Serial.println("Ready! Send 'E1' to enable virtual spring, 'P1.57' to move 90 deg, 'E0' to disable.");
+  printStatus();
+  sendDiagCanFrame();
 }
 
 void loop() {
-  // Fast inner FOC current loop (target 15-20 kHz)
-  motor.loopFOC();
+  const uint32_t now_ms = millis();
 
-  if (mit_cmd.enabled) {
-    const float q_out = (motor.shaftAngle() / GEAR_RATIO) - q_zero_offset;
-    const float dq_out = motor.shaftVelocity() / GEAR_RATIO;
-
-    // MIT Cheetah impedance law
-    const float tau_out = mit_cmd.kp * (mit_cmd.q_des - q_out)
-                        + mit_cmd.kd * (mit_cmd.dq_des - dq_out)
-                        + mit_cmd.tau_ff;
-    const float i_q_cmd = constrain(tau_out / (GEAR_RATIO * KT_MOTOR), -CURRENT_LIMIT_A, CURRENT_LIMIT_A);
-    motor.move(i_q_cmd);
-  } else {
-    motor.move(0.0f);
+  // 1. 1 kHz DMA sensor & safety supervisor tick
+  if ((now_ms - last_safety_ms) >= 1u) {
+    last_safety_ms = now_ms;
+    sampleSensorsFromDma(false);
+    safety.update(now_ms, vbus_filtered_v, temp_filtered_c, fabsf(motor.current.q));
+    enforceMotorBridgeState();
+    updateStatusLed(now_ms);
   }
 
+  // 2. Non-blocking CAN command processing & immediate MIT 6-byte reply
+  pollAndHandleCan(now_ms);
+
+  // 3. Fast inner FOC loop when ARMED; passive encoder tracking when DISABLED/FAULT
+  if (safety.state() == qdd::ActuatorState::ARMED) {
+    motor.loopFOC();
+    const float q_out = (motor.shaftAngle() / GEAR_RATIO) - q_zero_offset;
+    const float dq_out = motor.shaftVelocity() / GEAR_RATIO;
+    const float iq_cmd = qdd::compute_mit_iq_cmd(
+        mit_cmd, q_out, dq_out, GEAR_RATIO, KT_MOTOR, CURRENT_LIMIT_A);
+    motor.move(iq_cmd);
+  } else {
+    encoder.update();
+    enforceMotorBridgeState();
+  }
+
+  // 4. 10 Hz diagnostic CAN heartbeat (and immediate push on state/fault transitions)
+  const bool state_changed =
+      (safety.state() != prev_reported_state) || (safety.faults() != prev_reported_faults);
+  if (state_changed || (now_ms - last_diag_ms) >= 100u) {
+    last_diag_ms = now_ms;
+    prev_reported_state = safety.state();
+    prev_reported_faults = safety.faults();
+    sendDiagCanFrame();
+  }
+
+  // 5. Serial Commander (non-blocking)
   commander.run();
 }

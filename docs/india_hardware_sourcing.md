@@ -41,4 +41,4 @@ This guide documents verified Indian domestic sourcing (INR incl. GST, zero cust
 
 ## Why `MT6701` + `B-G431B-ESC1` Works So Cleanly Together
 
-The `B-G431B-ESC1` exposes its sensor pads (`J5`) on **`PB6 (A+/H1)`**, **`PB7 (B+/H2)`**, and **`PB8 (Z+/H3)`** — it does **not** break out a dedicated SPI header. Because the `MT6701` outputs **1024 PPR (4096 CPR) ABZ quadrature** natively (as well as I2C on `PB7/PB8`), it plugs straight into `PB6/PB7/PB8` and runs in **STM32 TIM4 hardware quadrature mode** with zero bus latency, leaving the onboard **`CANH`/`CANL`** transceiver (`PA11`/`PB9`) completely free for 1 Mbps MIT-protocol CAN bus control.
+The `B-G431B-ESC1` exposes its sensor pads (**`J8`** — note `J5`/`J6` are `VBUS+`/`GND`) on **`PB6 (A+/H1)`**, **`PB7 (B+/H2)`**, and **`PB8 (Z+/H3)`** — it does **not** break out a dedicated SPI header. Because the `MT6701` outputs **1024 PPR (4096 CPR) ABZ quadrature** natively, it plugs straight into `J8` (`PB6/PB7/PB8`) and runs in **STM32 TIM4 hardware quadrature mode** with zero bus latency, leaving the onboard **`CANH`/`CANL`** transceiver (`PA11`/`PB9`) completely free for 1 Mbps MIT-protocol CAN bus control.

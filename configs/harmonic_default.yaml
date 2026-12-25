@@ -11,14 +11,20 @@ module_mm: 1.0
 pressure_angle_deg: 20.0
 flexspline_teeth: 60               # Pitch diameter = 60 mm
 circular_spline_teeth: 62          # Pitch diameter = 62 mm -> 30:1 reduction
+addendum_coeff: 0.55               # Stub involute eliminates 48-78 deg tip interference
+dedendum_coeff: 0.75
+tooth_backlash_mm: 0.15
 
 tooth_face_width_mm: 12.0
-flexspline_cup_length_mm: 26.0     # Longer cup reduces bending stress in TPU/Nylon
-flexspline_wall_thickness_mm: 1.6  # Thin flexible skirt (~4x 0.4mm perimeters)
+flexspline_cup_length_mm: 34.0     # Longer cup keeps PA12 cyclic bending strain fatigue-safe
+flexspline_wall_thickness_mm: 1.2  # Thin flexible skirt (~3x 0.4mm perimeters)
 flexspline_base_thickness_mm: 4.0
 
-wave_generator_height_mm: 12.0
-radial_deflection_mm: 1.0          # Semi-major = r_base + d, semi-minor = r_base - d (matches delta_D/2)
+wave_generator_height_mm: 11.5
+radial_deflection_mm: 1.0          # Exact full 1.0 mm radial deflection via 2x 625ZZ rollers
+roller_bearing_id_mm: 5.0          # 625ZZ bearing (5 x 16 x 5 mm)
+roller_bearing_od_mm: 16.0
+roller_bearing_width_mm: 5.0
 
 circular_spline_outer_diameter_mm: 80.0
 circular_spline_height_mm: 16.0

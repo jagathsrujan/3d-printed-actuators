@@ -13,7 +13,7 @@ def cycloid_disc_points(
     ring_pin_diameter_mm: float,
     eccentricity_mm: float,
     clearance_mm: float = 0.15,
-    samples_per_lobe: int = 24,
+    samples_per_lobe: int = 48,
 ) -> list[tuple[float, float]]:
     """Generate a smooth closed CCW polygon for a cycloid disc profile.
 
@@ -62,7 +62,7 @@ def make_cycloid_disc_solid(
     eccentricity_mm: float,
     thickness_mm: float,
     clearance_mm: float = 0.15,
-    samples_per_lobe: int = 24,
+    samples_per_lobe: int = 48,
 ) -> bd.Part:
     """Extrude a cycloid disc solid in Z [0, thickness_mm]."""
     pts = cycloid_disc_points(

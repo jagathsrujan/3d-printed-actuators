@@ -1,0 +1,44 @@
+# Deterministic Engineering Council Audit & Optimization Log
+
+Every entry in this log records **script-verified, deterministic numerical proofs** (OpenCascade B-Rep exact intersection volumes, analytical gear/structural stress calculations, `trimesh` FDM overhang/watertightness checks, real STM32G431 cross-compilation, and cross-language C++17/Python tests). No unverified claims are allowed.
+
+---
+
+## Wave 1 — Baseline Audit (2026-12-25 18:26 UTC / 23:56 IST)
+
+Three independent specialist agents (`mech-gear-analyst`, `cad-dfm-auditor`, `firmware-can-engineer`) ran deterministic audits against the initial repository (`ef840c7`) and proved **14 mechanical/CAD defects** and **6 critical firmware/protocol bugs**.
+
+---
+
+## Wave 2 — Overhaul & Verification Proofs (2026-12-25 19:02 UTC / 00:32 IST)
+
+### A. Mechanical, CAD B-Rep, Hardware Digital Twin & FDM DFM Proofs
+
+| ID | Actuator | Metric | BEFORE (Wave 1) | AFTER (Wave 2 — Proven) |
+|---|---|---|---|---|
+| **CAD-C1** | `qdd5010` | `ST B-G431B-ESC1` (`41×30×12 mm`) fit | `-5.31 mm` clearance; collides w/ `rear_cover` (`1027 mm³`), `stator_mount` (`3497 mm³`), `MT6701` (`316 mm³`) | Coaxial lower tier (`Z ∈ [5.5, 17.5]`) in `Ø78 mm` bay (`+13.6 mm` radial margin, `+3.0 mm` below `encoder_bridge`); **`0.000 mm³`** collision |
+| **CAD-C2** | `qdd5010` | `magnet_holder_cap` & `MT6701` air gap | Upside-down; crushes IC (`105.51 mm³`, `-2.0 mm` gap) | Flipped w/ 50° cone roof (`0.008 mm²` overhang), `1.5 mm` divider, **`1.25 mm` air gap** (`[0.8, 1.7] mm` target), **`0.000 mm³`** collision |
+| **CAD-C3** | `qdd5010` | `output_carrier` × `front_bearing_cap`, `6808ZZ`, housing gap | `253.05 mm³` collision, `0.4 mm` bearing crush (`155.51 mm³`), `5.0 mm` gap | **`0.000 mm³`** collision, **`7.05 mm`** bearing pocket (`0.000 mm³` crush), **`0.000 mm`** flush housing-to-cap mate |
+| **CAD-C4 / MECH-C4** | `qdd5010`, `planetary` | Planet gear phasing & B-Rep mesh overlaps | 6 gear collisions (`176.50 mm³` total on `qdd5010`) | Exact `ang*(1 + Z_s/Z_p) + pi + pi/Z_p`: **`0.000 mm³`** across all 55 `qdd5010` pairs & 21 `planetary` pairs |
+| **CAD-C5 / MECH-C2** | `qdd5010` | `sun_gear_hub` float & bell bolt collision | `2.0 mm` float above 5010 bell; `8.46 mm³`/bolt collision | **`0.000 mm`** flush on 5010 bell; Ø26×3.5 mm flange w/ 2× blind 50°-coned holes stopping `0.5 mm` below teeth (**`0.000 mm³`** collision) |
+| **MECH-C1** | `cycloidal` | `eccentric_cam` min wall (`-X` side) & disc pts | `-0.135 mm` negative breach (`608ZZ`); `24` pts/lobe | Upgraded to `2× 6800ZZ` (`10×19×5 mm`) + `-X` D-flat: **`+1.440 mm`** `-X` wall; **`48` pts/lobe** (`528` pts) |
+| **MECH-C3** | `harmonic` | Tooth-tip interference & minor-axis clearance | `0.204 mm` penetration (`48.3°–78.4°`), `0.025 mm` minor gap | Stub involute (`h_a=0.55m, h_d=0.75m, bl=0.15 mm`): **`0` penetrations**, **`+0.90 mm`** minor-axis clearance, PA12 cyclic SF **`2.61`** (root) / **`1.80`** (axial, `34 mm` cup, `1.2 mm` wall) |
+| **CAD-M1** | `qdd5010` | Rear vent breach & BOM tie-bolt length | 2× bolts breach vents (`64.34 mm³` each); `M3×60` (`14 mm` short) | 6× >50° diamond vents at `0/60/.../300°` (30° from bolts): **`0.000 mm³`** breach; BOM dynamically sized **`M3×95 mm`** for `89.0 mm` stack |
+| **CAD-M2** | All 4 (21 parts) | Unsupported FDM overhangs (>45° at `z > 0.3 mm`) | `front_cap` `400.67 mm²`, `rear_cover` `334.42 mm²`, `flexspline` `202.62 mm²` | **`0.000 mm²`** on `front_bearing_cap`, `rear_electronics_cover`, `flexspline_cup`, and all `planetary`/`cycloidal`/`harmonic` parts; max across all 21 parts = **`0.016 mm²`** |
+| **CAD-M3** | `qdd5010`, `planetary` | Flange bolt radial edge wall & M3 nut overhang | `1.03 mm` (`qdd5010`), `0.80 mm` (`planetary`) w/ nut overhang | Scalloped bolt bosses: **`2.88 mm`** (`qdd5010`), **`2.80 mm`** (`planetary`), **`0.00 mm`** M3 nut overhang |
+| **MECH-M1** | `qdd5010` | Sun undercut, tip width, peak bending stress @ 4.5 N·m | `10T m=1.0 x=0` undercut, `s_tip=0.372 mm`, `40.9 MPa` (`SF_PETG=1.10`) | D3 `12/27/66 m=1.25 x=+0.35/-0.35/-0.35 k=0.10 b=12 mm` (6.5:1) + root fillet: **zero undercut**, `s_tip=0.480 mm`, `10.40 MPa` (**`SF_PETG=4.33`**, **`SF_PA-CF=7.69`**) |
+| **MECH-M2** | `harmonic` | Wave generator architecture & efficiency | Solid sliding plug (`16.8%–37.2%` WG efficiency) | **`2× 625ZZ` (`5×16×5 mm`)** bearing-roller carrier (`x = ±21.05 mm`, ~`96.5%` efficiency), `0.000 mm³` collision |
+| **MECH-M3** | `qdd5010` | M5 planet pin carrier edge bearing stress (`K_g=1.2`) | `6 mm` disc: `26.67 MPa` (`SF_PETG=1.69`) | `8 mm` disc: **`16.38 MPa`** (**`SF_PETG=2.75`**, **`SF_PA-CF=4.88`**) |
+| **MECH-M4** | `planetary` | Sun 12T undercut & peak stress @ 2.5 N·m | `x=0` undercut (`-0.309 mm` interf), `10.99 MPa` (`SF_PETG=4.09`) | `x=+0.30/-0.30/-0.30` + root fillet: **zero undercut** (`+0.570 mm` margin), **`5.52 MPa`** (**`SF_PETG=8.16`**) |
+
+### B. Embedded STM32G431 Firmware & MIT CAN Protocol Proofs
+
+| ID | Subsystem | BEFORE (Wave 1) | AFTER (Wave 2 — Proven) |
+|---|---|---|---|
+| **FW-C1** | PlatformIO build (`B-G431B-ESC1`) | **FAILED TO COMPILE** (`ststm32@20.1.0` + `SimpleFOC@2.4.0` timer API break) | Pinned `ststm32@19.7.1` + `Simple FOC@2.3.5`: **`pio run` EXIT 0** (`RAM 13.0% / 4,264 B`, `Flash 58.7% / 76,876 B`, 0 warnings) |
+| **FW-C2** | Serial / USB CDC flag | `-D PIO_FRAMEWORK_ARDUINO_ENABLE_CDC` hijacked `Serial` & conflicted with `PA11/PA12` (`CAN_RX`/`PHASE_VL`) | Removed CDC flag & duplicate FDCAN define; clean `USART2` ST-LINK VCP (`PB3/PB4`) |
+| **FW-C3** | `MT6701` Hardware Encoder | `STM32HWEncoder(1024, PB6, PB7, PB8)` NULL-handle **HardFault** (`PB6/7/8` commented out in variant) | Native HAL `B_G431_TIM4_Encoder` (`PB6/PB7` `GPIO_AF2_TIM4`, `ICFilter=6`, `Period=4095`, `TIM_CHANNEL_ALL`) linked in `firmware.elf` |
+| **FW-C4** | `FDCAN1` 1 Mbps CAN Bus | Not implemented in firmware (`main.cpp` had Serial only) | Native `B_G431_FDCAN` (`PA11/PB9`, `PCLK1` 170 MHz, exact 17 TQ/bit = 1.000 Mbps, `PC11` `A_CAN_SHDN`, `PC14` `A_CAN_TERM`, standard-ID filter, bus-off recovery) |
+| **FW-C5** | Safety Interlocks & Current Sense | Missing `skip_align=true`, `1.5V` align PSU trip, unstable `P=1.2` PID, active PWM when disabled, no VBUS/NTC/watchdog | `skip_align=true`, `0.4V` align, `P=0.15/I=150`, DMA-safe `_readADCVoltageLowSide` VBUS (`187/18`) & NTC (`RT1=10k/R60=4.7k`), Hi-Z `motor.disable()`, 250 ms watchdog, `SafetySupervisor` state machine |
+| **FW-C6** | MIT Protocol Special Frames & Rounding | `0xFF..FC/FD/FE` decoded as `+12.5 rad / +11.98 N·m` violent torque; Python banker's rounding disagreed on 1,763/4,095 codes | Portable `mit_protocol.hpp` + `mit_can_codec.py`: special prefix checked first, `NaN`/`Inf` rejected, `floor(x+0.5)` bit-exact across **1,419 cross-language test vectors** (`g++ -std=c++17 -Wall -Wextra -Werror`) |
+| **DOC-C1** | MB1419 Sensor Header Label | Docs incorrectly called sensor header `J5` (`J5` is `VBUS+`!) | Corrected to **`J8`** across firmware & docs |

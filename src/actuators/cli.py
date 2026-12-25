@@ -22,6 +22,7 @@ from actuators.models import (
     build_planetary_actuator,
     build_qdd_5010_actuator,
 )
+from actuators.audit import audit_assembly
 from actuators.render import render_assembly_preview
 from actuators.verify import verify_directory
 
@@ -90,6 +91,38 @@ def cmd_build(args: argparse.Namespace) -> int:
                         all_ok = False
                         for issue in r.issues:
                             print(f"           - {issue}", file=sys.stderr)
+
+                audit = audit_assembly(assembly, parts_dir=target_dir / "parts")
+                c_status = "PASS" if audit.collisions.passed else "FAIL"
+                print(
+                    f"    [{c_status}] B-Rep Collisions: "
+                    f"{len(audit.collisions.unexpected_collisions)} unexpected / "
+                    f"{audit.collisions.pairs_checked} pairs checked"
+                )
+                for col in audit.collisions.unexpected_collisions:
+                    print(f"           - COLLISION {col.part_a} x {col.part_b}: {col.volume_mm3:.4f} mm^3", file=sys.stderr)
+
+                max_oh = max((f.overhang_area_mm2 for f in audit.fdm_parts), default=0.0)
+                fdm_ok = all(f.passed for f in audit.fdm_parts)
+                print(f"    [{'PASS' if fdm_ok else 'FAIL'}] FDM Overhangs (>45 deg): max={max_oh:.3f} mm^2 (< 1.0 mm^2 limit)")
+                for f in audit.fdm_parts:
+                    if not f.passed:
+                        for issue in f.issues:
+                            print(f"           - {f.part_name}: {issue}", file=sys.stderr)
+
+                if audit.qdd_hardware is not None:
+                    hw = audit.qdd_hardware
+                    hw_status = "PASS" if hw.passed else "FAIL"
+                    print(
+                        f"    [{hw_status}] QDD-5010 Hardware Twin: "
+                        f"hw_vs_printed={len(hw.hardware_vs_printed)}, hw_vs_hw={len(hw.hardware_vs_hardware)}, "
+                        f"mag_gap={hw.magnet_air_gap_mm:.2f} mm, sun_gap={hw.motor_bell_to_sun_gap_mm:.2f} mm, "
+                        f"cap_gap={hw.ring_to_front_cap_gap_mm:.2f} mm, bolt_wall={hw.flange_bolt_edge_wall_mm:.2f} mm"
+                    )
+                    for issue in hw.issues:
+                        print(f"           - {issue}", file=sys.stderr)
+                if not audit.passed:
+                    all_ok = False
         _ = exported
 
     return 0 if all_ok else 1

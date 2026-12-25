@@ -1,36 +1,73 @@
 # QDD-5010 Firmware (`ST B-G431B-ESC1` + `MT6701` + `5010 360KV`)
 
-Starter **PlatformIO + SimpleFOC** firmware implementing 25 kHz space-vector FOC current control and the **MIT Cheetah impedance control law** (`Kp, Kd, tau_ff`) for the QDD-5010 actuator.
+Production **PlatformIO + SimpleFOC** firmware implementing 25 kHz space-vector FOC current control, native **STM32G431 `TIM4` hardware quadrature**, native **STM32G431 `FDCAN1` 1 Mbps MIT Cheetah CAN protocol**, hardware **VBUS/NTC/overcurrent/watchdog safety interlocks**, and a deterministic state machine for the **6.5:1 QDD-5010** actuator (`12T/27T/66T`, `m = 1.25 mm`).
 
 ---
 
-## Wiring Map (`B-G431B-ESC1` ↔ `MT6701` ↔ `5010 360KV`)
+## Verified MB1419 Rev B-01 Wiring Map (`B-G431B-ESC1` ↔ `MT6701` ↔ `5010 360KV`)
 
-| Subsystem | B-G431B-ESC1 Pad | Connection | Notes |
+| Subsystem | B-G431B-ESC1 Header / Pad | MCU Pin | Connection / Circuit Notes |
 |---|---|---|---|
-| **Motor Phases** | `U`, `V`, `W` | `5010 360KV` 3 phase leads | Any order (SimpleFOC auto-detects direction) |
-| **Power Input** | `VBUS+`, `GND` | 12V bench PSU (bring-up) → 24V SMPS + 4700 µF 35V cap or 4S–6S LiPo | Always start on a current-limited supply (2–3 A) |
-| **MT6701 Power** | `5V` or `3V3`, `GND` | `VCC`, `GND` on `XJX-134` | Check board jumper for ABZ mode (1024 PPR default) |
-| **MT6701 A/B/Z** | `H1 (PB6)`, `H2 (PB7)`, `H3 (PB8)` | `A`, `B`, `Z` on `MT6701` | Driven by STM32 **TIM4 hardware quadrature** (0 µs bus latency) |
-| **CAN Bus** | `CANH`, `CANL` | Twisted pair + 120 Ω end terminators | Onboard transceiver wired to `PA11` / `PB9` |
+| **Motor Phases** | `J7` (`OUT1`, `OUT2`, `OUT3`) | `TIM1` 6-PWM (`PA8/PC13`, `PA9/PA12`, `PA10/PB15`) | `5010 360KV` 3 phase leads (any order; FOC auto-detects direction) |
+| **DC Bus Power** | `J5` (`V+`), `J6` (`GND`) | `PA0` (`A_VBUS`, `169k/18k` divider) | Start on 12V 2–3A bench PSU → 24V SMPS (+ 4700 µF 35V cap) or 4S–6S LiPo (max 25.2V; `D20` TVS = 26V) |
+| **MT6701 Power** | **`J8.4`** (`5V_ESC`), **`J8.5`** (`GND`) | — | Powers `MT6701` (`XJX-134`) in **1024 PPR ABZ mode** (`C70 = 0.1 µF`) |
+| **MT6701 A/B/Z** | **`J8.1`** (`A+/H1`), **`J8.2`** (`B+/H2`), **`J8.3`** (`Z+/H3`) | **`PB6` (`TIM4_CH1`), `PB7` (`TIM4_CH2`), `PB8`** | MB1419 has `1.8 kΩ` series (`R74/75/77`), `10 kΩ` pull-up to 3.3V (`R71/72/73`), `10 pF` (`C67/68/69`), and `BAT30KFILM` clamps — safe for 5V push-pull ABZ up to >4 MHz. **Use ABZ, not I2C** (the `1.8 kΩ` series resistors degrade open-drain I2C `V_OL`). |
+| **CAN Bus** | `J1` (`CANH`, `CANL`, `GND`) | `PA11` (`CAN_RX`), `PB9` (`CAN_TX`), `PC11` (`CAN_SHDN`), `PC14` (`CAN_TERM`) | Onboard `TCAN330DCNT` transceiver + software-controlled `120 Ω` switch (`QDD_CAN_ENABLE_TERM=1` on bus endpoints, `0` on intermediate nodes) |
+| **Debug / Serial** | Detachable ST-LINK/V2-1 USB | `PB3` (`USART2_TX`), `PB4` (`USART2_RX`) | 115200 baud ST-LINK VCP (MCU has no native USB wiring; `PA11/PA12` are `CAN_RX`/`PHASE_VL`) |
 
 ---
 
-## Safe Bench Bring-Up Sequence (Do Not Skip!)
+## Safety State Machine & Hardware Interlocks
 
-1. **Keep the detachable ST-LINK daughterboard attached** during initial bring-up.
-2. Flash from VS Code PlatformIO (or CLI on your PC):
+States: **`DISABLED` → `CALIBRATING` → `DISABLED` (Hi-Z coasting) → `ARMED` ↔ `DISABLED`**, with immediate latch to **`FAULT`** (MOSFETs forced Hi-Z via `motor.disable()`) on any trip:
+
+| Fault Bit | Mask | Trigger Condition | Recovery |
+|---|---:|---|---|
+| `FAULT_VBUS_LOW` | `0x01` | `VBUS < 9.0 V` (DMA `A_VBUS`) | `EXIT_MOTOR_MODE` (`0xFF..FD`) or Serial `C` once `VBUS` in range |
+| `FAULT_VBUS_HIGH` | `0x02` | `VBUS > 27.5 V` (protects 26V TVS `D20`) | Same once `VBUS` in range |
+| `FAULT_OVERTEMP` | `0x04` | Board NTC `> 80.0 °C` (DMA `A_TEMPERATURE`) | Same once cooled below `80 °C` |
+| `FAULT_OVERCURRENT` | `0x08` | `|Iq| > 1.5 × CURRENT_LIMIT_A` for 5 consecutive 1 ms samples | Same |
+| `FAULT_WATCHDOG` | `0x10` | No CAN command for `> 250 ms` while CAN-armed | Same |
+| `FAULT_ENCODER` | `0x20` | `TIM4` encoder init failure | Non-recoverable (power cycle / fix wiring) |
+| `FAULT_FOC_INIT` | `0x40` | Driver / current-sense / `initFOC()` failure | Non-recoverable (power cycle / check magnet gap) |
+
+**Status LED (`PC6` Red LED):**
+- `DISABLED`: 1 Hz slow heartbeat (100 ms pulse)
+- `CALIBRATING`: 10 Hz fast blink
+- `ARMED`: Solid ON
+- `FAULT`: Double-flash pattern every 1 s
+
+---
+
+## CAN Protocol (1 Mbps Classic CAN, MIT Cheetah Compatible)
+
+- **Host → Actuator (`ID = QDD_CAN_NODE_ID`, 8 bytes):**
+  - Impedance frame: `p_des` (16b, `[-12.5, +12.5] rad`), `v_des` (12b, `[-30, +30] rad/s`), `kp` (12b, `[0, 500] N·m/rad`), `kd` (12b, `[0, 5] N·m·s/rad`), `t_ff` (12b, `[-12, +12] N·m`).
+  - Special frames (checked before impedance decode):
+    - `FF FF FF FF FF FF FF FC` — **Enter Motor Mode (Arm with 250 ms watchdog)**
+    - `FF FF FF FF FF FF FF FD` — **Exit Motor Mode (Disarm Hi-Z & clear recoverable faults)**
+    - `FF FF FF FF FF FF FF FE` — **Zero Output Shaft Position**
+- **Actuator → Host Reply (`ID = QDD_CAN_MASTER_ID`, default `0x00`, 6 bytes):**
+  - Sent immediately on every valid RX frame: `[node_id (8b), p_meas (16b), v_meas (12b), t_meas (12b)]`.
+- **Diagnostic Telemetry (`ID = 0x100 + QDD_CAN_NODE_ID`, 8 bytes, 10 Hz + on state change):**
+  - `[state (u8), fault_flags (u8), vbus_mV (u16 LE), temp_dC (i16 LE), iq_mA (i16 LE)]`.
+- Host Python codec: [`host/mit_can_codec.py`](host/mit_can_codec.py) (verified bit-exact against `include/mit_protocol.hpp` in CI via `tests/test_mit_protocol.py`).
+
+---
+
+## Safe Bench Bring-Up Sequence
+
+1. **Keep the detachable ST-LINK/V2-1 daughterboard attached** during bring-up.
+2. Build & flash with PlatformIO:
    ```bash
    cd firmware/qdd_5010
    pio run -t upload
    pio device monitor -b 115200
    ```
 3. **Unloaded motor test first (outside gearbox):**
-   - Power from a **12V, 2–3A current-limited bench supply**.
-   - Verify `motor.initFOC()` prints `MOT: Success!` and `sensor.getAngle()` moves smoothly when spinning the `5010` bell by hand.
-   - Send `E1` over serial monitor → twist the motor bell by hand to feel the virtual spring (`Kp = 1.5`).
-   - Send `P1.57` to command a smooth 90° move; send `E0` to release.
-4. **Install into 3D-printed QDD-5010 gearbox:**
-   - Raise `SUPPLY_VOLTAGE_V` to `24.0f` and gradually step `CURRENT_LIMIT_A` from `4.0f` → `12.0f` while monitoring MOSFET temperature.
-5. **Host CAN Integration:**
-   - Use [`host/mit_can_codec.py`](host/mit_can_codec.py) for bit-exact MIT Cheetah / CubeMars 8-byte CAN command & 6-byte telemetry frames (`[-12.5, +12.5] rad`, `[-30, +30] rad/s`, `Kp [0, 500]`, `Kd [0, 5]`, `tau_ff [-12, +12] N·m`).
+   - Power from a **12 V, 2–3 A current-limited bench PSU** (`voltage_sensor_align = 0.4 V` draws ~1.6–2.5 A safely).
+   - Verify serial boot log prints healthy `VBUS`, `Board NTC`, `FDCAN1 ready @ 1 Mbps`, and `FOC calibration complete -> DISABLED (Hi-Z)`.
+   - Send `S` to inspect live telemetry; spin the `5010` bell by hand and verify `Q` changes smoothly.
+   - Send `E1` to arm in bench mode (watchdog disabled for typing), twist bell to feel virtual spring (`Kp = 1.5`), send `P1.57` for a 90° move, send `E0` to release to Hi-Z.
+4. **Install into 6.5:1 QDD-5010 planetary gearbox:**
+   - Bus voltage tracks `A_VBUS` automatically (12 V → 24 V SMPS / 6S LiPo). Raise `CURRENT_LIMIT_A` gradually from `4.0 A` → `12–15 A` while monitoring board NTC temperature via `S` or CAN diagnostic frame `0x100 + node_id`.

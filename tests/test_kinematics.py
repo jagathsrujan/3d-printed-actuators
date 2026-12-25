@@ -66,15 +66,41 @@ def test_harmonic_default_kinematics_and_validation() -> None:
 
 def test_qdd_5010_kinematics_and_validation() -> None:
     cfg = load_qdd_5010_config()
-    assert cfg.gear_ratio == pytest.approx(9.0)
+    assert cfg.gear_ratio == pytest.approx(6.5)
+    assert cfg.module_mm == pytest.approx(1.25)
+    assert (cfg.sun_teeth, cfg.planet_teeth, cfg.ring_teeth) == (12, 27, 66)
+    assert cfg.sun_profile_shift == pytest.approx(0.35)
+    assert cfg.planet_profile_shift == pytest.approx(-0.35)
+    assert cfg.ring_profile_shift == pytest.approx(-0.35)
+    assert cfg.sun_profile_shift + cfg.planet_profile_shift == pytest.approx(0.0)
     assert cfg.ring_teeth == cfg.sun_teeth + 2 * cfg.planet_teeth
     assert (cfg.sun_teeth + cfg.ring_teeth) % cfg.num_planets == 0
     assert cfg.output_bearing_id_mm == pytest.approx(40.0)
     assert cfg.output_bearing_od_mm == pytest.approx(52.0)
+    assert cfg.carrier_thickness_mm >= 8.0
 
     bad_cap = replace(cfg, front_cap_thickness_mm=6.0)
     with pytest.raises(ValueError, match="front_cap_thickness_mm"):
         bad_cap.validate()
+
+
+def test_wave2_mechanical_config_upgrades() -> None:
+    pcfg = load_planetary_config()
+    assert pcfg.sun_profile_shift == pytest.approx(0.30)
+    assert pcfg.planet_profile_shift == pytest.approx(-0.30)
+    assert pcfg.ring_profile_shift == pytest.approx(-0.30)
+    assert pcfg.housing_wall_mm >= 7.5
+
+    ccfg = load_cycloidal_config()
+    assert ccfg.central_bearing_id_mm == pytest.approx(10.0)
+    assert ccfg.central_bearing_od_mm == pytest.approx(19.0)
+
+    hcfg = load_harmonic_config()
+    assert hcfg.addendum_coeff == pytest.approx(0.55)
+    assert hcfg.dedendum_coeff == pytest.approx(0.75)
+    assert hcfg.flexspline_cup_length_mm == pytest.approx(34.0)
+    assert hcfg.flexspline_wall_thickness_mm == pytest.approx(1.2)
+    assert hcfg.roller_bearing_od_mm == pytest.approx(16.0)
 
 
 def test_mit_can_codec_roundtrip() -> None:

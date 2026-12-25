@@ -105,12 +105,13 @@ def build_cycloidal_actuator(
     ).move(bd.Location((cfg.eccentricity_mm, 0, cam_flange_h)))
     eccentric_cam = cam_flange + cam_eccentric_boss
 
+    # Rotate D-flat onto -X side (thin side opposite +e offset) so minimum boss wall >= 1.44 mm with 6800ZZ!
     d_shaft = make_d_shaft_cutout(
         shaft_diameter_mm=cfg.motor_shaft_diameter_mm,
         flat_width_mm=cfg.motor_shaft_flat_mm,
         length_mm=cam_flange_h + cam_boss_h,
         clearance_mm=profile.shaft_clearance_mm,
-    )
+    ).rotate(bd.Axis.Z, 180.0)
     eccentric_cam = eccentric_cam - d_shaft
 
     # 4. Output pin carrier (flange + integrated output pins that ride inside cycloid disc holes)
@@ -170,7 +171,7 @@ def build_cycloidal_actuator(
             quantity=1,
             recommended_material="PA-CF / PETG / PLA+",
             color="#E15759",
-            notes="Print flange-down; press-fit 608ZZ bearing onto eccentric boss.",
+            notes="Print flange-down; D-flat oriented on -X for >=1.4 mm wall; press-fit 2x 6800ZZ (10x19x5).",
             assembled_locations=[bd.Location((0, 0, z_cam))],
         ),
         PrintablePart(
@@ -179,7 +180,7 @@ def build_cycloidal_actuator(
             quantity=1,
             recommended_material="PA-CF / PETG / PLA+",
             color="#F28E2B",
-            notes="Print flat with 5 walls and random/aligned seam away from lobe valleys; press 608ZZ in center.",
+            notes="Print flat (48 pts/lobe, 5 walls); press 2x stacked 6800ZZ (10x19x5 mm) into center bore.",
             assembled_locations=[bd.Location((cfg.eccentricity_mm, 0, z_disc))],
         ),
         PrintablePart(
@@ -195,7 +196,7 @@ def build_cycloidal_actuator(
 
     hardware_bom = [
         BOMItem("NEMA 17 Stepper Motor", 1, "42x42 mm, 5 mm D-shaft (4.5 mm flat)", "Input drive"),
-        BOMItem("608ZZ Ball Bearing", 1, "8 mm ID × 22 mm OD × 7 mm W", "Eccentric bearing inside cycloid disc"),
+        BOMItem("6800ZZ Ball Bearing", 2, "10 mm ID × 19 mm OD × 5 mm W (stacked pair = 10 mm)", "Eccentric bearing inside cycloid disc"),
         BOMItem("M3 x 8 mm SHCS", 4, "ISO 4762", "Motor to ring-pin housing"),
         BOMItem("M3 x 12 mm SHCS", cfg.output_bolt_count, "ISO 4762", "Payload attachment to output carrier"),
         BOMItem("PTFE / Silicone Grease", 1, "Plastic-safe lubricant", "Light coat on ring pins & output pins"),
