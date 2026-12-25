@@ -1,0 +1,29 @@
+# Parametric Cycloidal Drive Actuator (default: 11:1 reduction, NEMA 17 input)
+# Reduction ratio: R = num_lobes (with num_ring_pins = num_lobes + 1)
+
+name: "cycloidal_11to1_nema17"
+print_profile: "pla_standard"
+
+num_lobes: 11                      # Number of lobes on cycloid disc (ratio = 11:1)
+ring_pin_circle_diameter_mm: 68.0  # Pitch circle diameter of fixed outer ring pins
+ring_pin_diameter_mm: 6.0          # Diameter of fixed outer ring pins (or 6mm rollers)
+eccentricity_mm: 1.5               # Must be < ring_pin_diameter / 2 and avoid undercut
+
+disc_thickness_mm: 10.0
+central_bearing_od_mm: 22.0        # Standard 608ZZ bearing OD (8x22x7)
+central_bearing_id_mm: 8.0
+motor_shaft_diameter_mm: 5.0
+motor_shaft_flat_mm: 4.5
+
+num_output_pins: 5
+output_pin_circle_diameter_mm: 36.0
+output_pin_diameter_mm: 5.0        # Output pin diameter (hole dia = pin_dia + 2*eccentricity + clearance)
+
+housing_wall_mm: 6.0
+housing_base_thickness_mm: 5.0
+motor_bolt_spacing_mm: 31.0        # NEMA 17 standard
+motor_pilot_diameter_mm: 22.0
+carrier_thickness_mm: 6.0
+output_bolt_circle_mm: 22.0
+output_bolt_count: 4
+output_bolt_diameter_mm: 3.2

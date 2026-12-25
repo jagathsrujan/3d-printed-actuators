@@ -1,0 +1,31 @@
+# Parametric Planetary Gearbox Rotary Actuator (default: 5:1 reduction, NEMA 17 input)
+# Gear ratio (fixed ring, sun input, carrier output): R = 1 + ring_teeth / sun_teeth
+# Assembly constraint: (sun_teeth + ring_teeth) % num_planets == 0
+# Geometry constraint: ring_teeth == sun_teeth + 2 * planet_teeth
+
+name: "planetary_5to1_nema17"
+print_profile: "pla_standard"
+
+module_mm: 1.5
+pressure_angle_deg: 20.0
+sun_teeth: 12
+planet_teeth: 18
+ring_teeth: 48
+num_planets: 3
+
+gear_width_mm: 12.0
+housing_wall_mm: 5.0
+motor_shaft_diameter_mm: 5.0
+motor_shaft_flat_mm: 4.5
+motor_bolt_spacing_mm: 31.0        # NEMA 17 standard (31 mm square)
+motor_pilot_diameter_mm: 22.0      # NEMA 17 boss diameter
+motor_mount_thickness_mm: 5.0
+
+planet_pin_diameter_mm: 5.0        # M5 dowel/bolt or 625ZZ bearing bore
+carrier_thickness_mm: 6.0
+output_hub_diameter_mm: 26.0
+output_bolt_circle_mm: 18.0
+output_bolt_count: 4
+output_bolt_diameter_mm: 3.2       # M3 clearance
+housing_flange_bolt_count: 6
+housing_flange_bolt_diameter_mm: 3.2

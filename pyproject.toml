@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "printed-actuators"
+version = "0.1.0"
+description = "Parametric 3D-printed rotary actuators (planetary, cycloidal, and harmonic/strain-wave drives) built with build123d for cloud-to-PC CAD workflows."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    "build123d>=0.9.0",
+    "trimesh>=4.0.0",
+    "numpy>=1.26.0",
+    "matplotlib>=3.8.0",
+    "pyyaml>=6.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+]
+pc = [
+    "ocp-vscode>=2.5.0",
+]
+
+[project.scripts]
+actuators = "actuators.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"

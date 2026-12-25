@@ -1,0 +1,51 @@
+# 3D Printing tolerance & material presets (dimensions in mm)
+# Adjust xy_clearance if your printer runs tight or loose on tolerance test prints.
+
+profiles:
+  pla_standard:
+    material: "PLA / PLA+"
+    nozzle_mm: 0.4
+    layer_height_mm: 0.2
+    xy_clearance_mm: 0.20          # Radial clearance for sliding/press fits
+    gear_backlash_mm: 0.15         # Tooth thickness reduction per meshing gear
+    bearing_press_clearance_mm: 0.12
+    shaft_clearance_mm: 0.15
+    wall_loops: 4
+    infill_percent: 30
+    notes: "Best dimensional accuracy for prototypes and low-heat testing."
+
+  petg_functional:
+    material: "PETG / PETG-CF"
+    nozzle_mm: 0.4
+    layer_height_mm: 0.16
+    xy_clearance_mm: 0.24
+    gear_backlash_mm: 0.18
+    bearing_press_clearance_mm: 0.15
+    shaft_clearance_mm: 0.18
+    wall_loops: 5
+    infill_percent: 40
+    notes: "Higher toughness and heat resistance than PLA; slightly more clearance for ooze."
+
+  pa_cf_heavy_duty:
+    material: "PA6-CF / PA12-CF (Nylon Carbon Fiber)"
+    nozzle_mm: 0.4
+    layer_height_mm: 0.16
+    xy_clearance_mm: 0.20
+    gear_backlash_mm: 0.15
+    bearing_press_clearance_mm: 0.12
+    shaft_clearance_mm: 0.15
+    wall_loops: 5
+    infill_percent: 50
+    notes: "Low friction, high wear resistance for load-bearing gears and cycloid discs."
+
+  tpu_95a_flexspline:
+    material: "TPU 95A (or Nylon PA12 for stiffer flexsplines)"
+    nozzle_mm: 0.4
+    layer_height_mm: 0.16
+    xy_clearance_mm: 0.15
+    gear_backlash_mm: 0.10
+    bearing_press_clearance_mm: 0.10
+    shaft_clearance_mm: 0.12
+    wall_loops: 3
+    infill_percent: 100
+    notes: "Recommended for printable harmonic drive flexsplines; ensure dry filament."
