@@ -226,6 +226,80 @@ class HarmonicConfig:
             raise ValueError("flexspline_cup_length_mm must exceed tooth_face_width + base_thickness")
 
 
+@dataclass(frozen=True)
+class QDD5010Config:
+    """Parametric QDD-5010 BLDC quasi-direct drive actuator configuration."""
+
+    name: str
+    print_profile: str
+    module_mm: float
+    pressure_angle_deg: float
+    sun_teeth: int
+    planet_teeth: int
+    ring_teeth: int
+    num_planets: int
+    gear_width_mm: float
+    planet_pin_diameter_mm: float
+    motor_od_mm: float
+    motor_body_height_mm: float
+    motor_shaft_diameter_mm: float
+    motor_stator_mount_spacing_a_mm: float
+    motor_stator_mount_spacing_b_mm: float
+    motor_bell_bolt_circle_mm: float
+    motor_bell_bolt_count: int
+    output_bearing_id_mm: float
+    output_bearing_od_mm: float
+    output_bearing_width_mm: float
+    output_bolt_circle_mm: float
+    output_bolt_count: int
+    output_bolt_diameter_mm: float
+    housing_wall_mm: float
+    housing_flange_bolt_count: int
+    housing_flange_bolt_diameter_mm: float
+    motor_mount_thickness_mm: float
+    carrier_thickness_mm: float
+    front_cap_thickness_mm: float
+    magnet_diameter_mm: float
+    magnet_thickness_mm: float
+    encoder_pcb_size_mm: float
+    encoder_mount_spacing_mm: float
+    esc_pcb_width_mm: float
+    esc_pcb_length_mm: float
+    rear_cover_height_mm: float
+
+    @property
+    def gear_ratio(self) -> float:
+        return 1.0 + (self.ring_teeth / self.sun_teeth)
+
+    @property
+    def carrier_radius_mm(self) -> float:
+        return 0.5 * self.module_mm * (self.sun_teeth + self.planet_teeth)
+
+    def validate(self) -> None:
+        if self.module_mm <= 0:
+            raise ValueError("module_mm must be positive")
+        expected_ring = self.sun_teeth + 2 * self.planet_teeth
+        if self.ring_teeth != expected_ring:
+            raise ValueError(
+                f"ring_teeth ({self.ring_teeth}) must equal sun_teeth + 2*planet_teeth ({expected_ring})"
+            )
+        if (self.sun_teeth + self.ring_teeth) % self.num_planets != 0:
+            raise ValueError(
+                f"QDD planetary assembly constraint violated: "
+                f"({self.sun_teeth} + {self.ring_teeth}) % {self.num_planets} != 0"
+            )
+        planet_tip_radius = 0.5 * self.module_mm * (self.planet_teeth + 2)
+        min_center_dist = 2.0 * self.carrier_radius_mm * math.sin(math.pi / self.num_planets)
+        if min_center_dist <= 2.0 * planet_tip_radius:
+            raise ValueError("QDD planets collide; reduce num_planets or adjust teeth counts")
+        if self.output_bearing_od_mm <= self.output_bearing_id_mm:
+            raise ValueError("output_bearing_od_mm must exceed output_bearing_id_mm")
+        if self.output_bolt_circle_mm + self.output_bolt_diameter_mm >= self.output_bearing_id_mm - 2.0:
+            raise ValueError("output_bolt_circle_mm must fit safely inside output_bearing_id_mm")
+        if self.front_cap_thickness_mm < self.output_bearing_width_mm + 1.0:
+            raise ValueError("front_cap_thickness_mm must accommodate output_bearing_width_mm + retaining lip")
+
+
 def _load_yaml(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as fh:
         data = yaml.safe_load(fh)
@@ -271,3 +345,11 @@ def load_harmonic_config(path: Path | None = None) -> HarmonicConfig:
     cfg = HarmonicConfig(**_load_yaml(cfg_path))
     cfg.validate()
     return cfg
+
+
+def load_qdd_5010_config(path: Path | None = None) -> QDD5010Config:
+    cfg_path = path or (CONFIGS_DIR / "qdd_5010_default.yaml")
+    cfg = QDD5010Config(**_load_yaml(cfg_path))
+    cfg.validate()
+    return cfg
+

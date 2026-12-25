@@ -11,6 +11,7 @@ from actuators.config import (
     load_harmonic_config,
     load_planetary_config,
     load_print_profiles,
+    load_qdd_5010_config,
 )
 
 
@@ -61,3 +62,50 @@ def test_harmonic_default_kinematics_and_validation() -> None:
     bad_delta = replace(cfg, circular_spline_teeth=64)
     with pytest.raises(ValueError, match="== 2"):
         bad_delta.validate()
+
+
+def test_qdd_5010_kinematics_and_validation() -> None:
+    cfg = load_qdd_5010_config()
+    assert cfg.gear_ratio == pytest.approx(9.0)
+    assert cfg.ring_teeth == cfg.sun_teeth + 2 * cfg.planet_teeth
+    assert (cfg.sun_teeth + cfg.ring_teeth) % cfg.num_planets == 0
+    assert cfg.output_bearing_id_mm == pytest.approx(40.0)
+    assert cfg.output_bearing_od_mm == pytest.approx(52.0)
+
+    bad_cap = replace(cfg, front_cap_thickness_mm=6.0)
+    with pytest.raises(ValueError, match="front_cap_thickness_mm"):
+        bad_cap.validate()
+
+
+def test_mit_can_codec_roundtrip() -> None:
+    import importlib.util
+    from pathlib import Path
+
+    codec_path = Path(__file__).resolve().parents[1] / "firmware" / "qdd_5010" / "host" / "mit_can_codec.py"
+    spec = importlib.util.spec_from_file_location("mit_can_codec", codec_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    import sys
+
+    sys.modules["mit_can_codec"] = mod
+    spec.loader.exec_module(mod)
+
+    cmd = mod.MitCommandFrame(p_des=1.57, v_des=-2.5, kp=25.0, kd=0.8, t_ff=1.2)
+    raw = mod.pack_mit_command(cmd)
+    assert len(raw) == 8
+    decoded = mod.unpack_mit_command(raw)
+    assert decoded.p_des == pytest.approx(cmd.p_des, abs=1e-3)
+    assert decoded.v_des == pytest.approx(cmd.v_des, abs=2e-2)
+    assert decoded.kp == pytest.approx(cmd.kp, abs=0.2)
+    assert decoded.kd == pytest.approx(cmd.kd, abs=5e-3)
+    assert decoded.t_ff == pytest.approx(cmd.t_ff, abs=1e-2)
+
+    fb = mod.MitFeedbackFrame(node_id=3, p_meas=-0.75, v_meas=4.2, t_meas=-2.1)
+    raw_fb = mod.pack_mit_feedback(fb)
+    assert len(raw_fb) == 6
+    dec_fb = mod.unpack_mit_feedback(raw_fb)
+    assert dec_fb.node_id == 3
+    assert dec_fb.p_meas == pytest.approx(fb.p_meas, abs=1e-3)
+    assert dec_fb.v_meas == pytest.approx(fb.v_meas, abs=2e-2)
+    assert dec_fb.t_meas == pytest.approx(fb.t_meas, abs=1e-2)
+

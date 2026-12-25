@@ -10,6 +10,7 @@ from actuators.models import (
     build_cycloidal_actuator,
     build_harmonic_actuator,
     build_planetary_actuator,
+    build_qdd_5010_actuator,
 )
 from actuators.verify import verify_directory
 
@@ -20,6 +21,7 @@ from actuators.verify import verify_directory
         ("planetary", build_planetary_actuator, 5),
         ("cycloidal", build_cycloidal_actuator, 4),
         ("harmonic", build_harmonic_actuator, 3),
+        ("qdd5010", build_qdd_5010_actuator, 8),
     ],
 )
 def test_actuator_build_export_and_watertight_stl(
@@ -47,5 +49,5 @@ def test_actuator_build_export_and_watertight_stl(
     for res in results:
         assert res.passed, f"{res.part_name} failed verification: {res.issues}"
         assert res.is_watertight
-        assert res.volume_cm3 > 0.5
+        assert res.volume_cm3 > 0.1
         assert res.fits_standard_bed

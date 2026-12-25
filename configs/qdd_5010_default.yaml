@@ -1,0 +1,51 @@
+# Flagship QDD-5010 Quasi-Direct Drive BLDC Actuator
+# Hardware: 5010 360KV BLDC (12N14P, 7 pole pairs) + ST B-G431B-ESC1 + MT6701 + 6808ZZ bearing
+# Gearbox: 9:1 single-stage planetary (Z_s=10, Z_p=35, Z_r=80, m=1.0 mm, 3 planets)
+# Ratio: R = 1 + 80 / 10 = 9.0:1  |  Assembly check: (10 + 80) % 3 == 0
+
+name: "qdd_5010_9to1"
+print_profile: "petg_functional"
+
+# Planetary gearbox parameters
+module_mm: 1.0
+pressure_angle_deg: 20.0
+sun_teeth: 10
+planet_teeth: 35
+ring_teeth: 80
+num_planets: 3
+gear_width_mm: 11.0
+planet_pin_diameter_mm: 5.0        # M5 dowel pins / shoulder bolts
+
+# 5010 360KV BLDC motor dimensions (verified)
+motor_od_mm: 50.0
+motor_body_height_mm: 20.0
+motor_shaft_diameter_mm: 4.0
+motor_stator_mount_spacing_a_mm: 16.0   # 5010 standard 16x19 mm M3 base cross
+motor_stator_mount_spacing_b_mm: 19.0
+motor_bell_bolt_circle_mm: 12.0         # M3 bell prop-mount holes for sun hub flange
+motor_bell_bolt_count: 2
+
+# Output slewing bearing: 6808-2RS / 6808ZZ (40 x 52 x 7 mm)
+output_bearing_id_mm: 40.0
+output_bearing_od_mm: 52.0
+output_bearing_width_mm: 7.0
+output_bolt_circle_mm: 28.0
+output_bolt_count: 6
+output_bolt_diameter_mm: 3.2
+
+# Housing & structural parameters
+housing_wall_mm: 5.5
+housing_flange_bolt_count: 6
+housing_flange_bolt_diameter_mm: 3.2
+motor_mount_thickness_mm: 5.0
+carrier_thickness_mm: 6.0
+front_cap_thickness_mm: 8.5
+
+# Rear electronics bay: MT6701 (23x23 mm) + 6x2.5 mm diametric magnet + ST B-G431B-ESC1 (30x41 mm)
+magnet_diameter_mm: 6.0
+magnet_thickness_mm: 2.5
+encoder_pcb_size_mm: 23.0
+encoder_mount_spacing_mm: 18.0
+esc_pcb_width_mm: 30.0
+esc_pcb_length_mm: 41.0
+rear_cover_height_mm: 18.0

@@ -13,12 +13,14 @@ from actuators.config import (
     load_harmonic_config,
     load_planetary_config,
     load_print_profile,
+    load_qdd_5010_config,
 )
 from actuators.models import (
     ActuatorAssembly,
     build_cycloidal_actuator,
     build_harmonic_actuator,
     build_planetary_actuator,
+    build_qdd_5010_actuator,
 )
 from actuators.render import render_assembly_preview
 from actuators.verify import verify_directory
@@ -34,6 +36,7 @@ def _build_by_kind(
         "planetary": lambda: build_planetary_actuator(load_planetary_config(config_path), profile=profile),
         "cycloidal": lambda: build_cycloidal_actuator(load_cycloidal_config(config_path), profile=profile),
         "harmonic": lambda: build_harmonic_actuator(load_harmonic_config(config_path), profile=profile),
+        "qdd5010": lambda: build_qdd_5010_actuator(load_qdd_5010_config(config_path), profile=profile),
     }
     if kind not in builders:
         raise ValueError(f"Unknown actuator kind '{kind}'. Choose from: {', '.join(builders)}")
@@ -42,7 +45,7 @@ def _build_by_kind(
 
 def _resolve_targets(target: str) -> list[str]:
     if target == "all":
-        return ["planetary", "cycloidal", "harmonic"]
+        return ["planetary", "cycloidal", "harmonic", "qdd5010"]
     return [target]
 
 
@@ -138,7 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_build = sub.add_parser("build", help="Generate STEP/STL/3MF CAD files and BOM")
-    p_build.add_argument("target", choices=["planetary", "cycloidal", "harmonic", "all"])
+    p_build.add_argument("target", choices=["planetary", "cycloidal", "harmonic", "qdd5010", "all"])
     p_build.add_argument("--config", help="Path to a custom YAML actuator config")
     p_build.add_argument("--profile", help="Override print profile name from configs/print_profiles.yaml")
     p_build.add_argument("--out", default="outputs", help="Output directory (default: outputs)")
@@ -149,13 +152,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.set_defaults(func=cmd_build)
 
     p_info = sub.add_parser("info", help="Print kinematic specs and part list as JSON")
-    p_info.add_argument("target", choices=["planetary", "cycloidal", "harmonic", "all"])
+    p_info.add_argument("target", choices=["planetary", "cycloidal", "harmonic", "qdd5010", "all"])
     p_info.add_argument("--config", help="Path to a custom YAML actuator config")
     p_info.add_argument("--profile", help="Override print profile name")
     p_info.set_defaults(func=cmd_info)
 
     p_view = sub.add_parser("view", help="Preview assembled actuator in local VS Code OCP CAD Viewer")
-    p_view.add_argument("target", choices=["planetary", "cycloidal", "harmonic"])
+    p_view.add_argument("target", choices=["planetary", "cycloidal", "harmonic", "qdd5010"])
     p_view.add_argument("--config", help="Path to a custom YAML actuator config")
     p_view.add_argument("--profile", help="Override print profile name")
     p_view.set_defaults(func=cmd_view)
