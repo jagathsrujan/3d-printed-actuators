@@ -43,13 +43,13 @@ housing_flange_bolt_count: 6
 housing_flange_bolt_diameter_mm: 3.2
 motor_mount_thickness_mm: 5.0
 carrier_thickness_mm: 8.0
-front_cap_thickness_mm: 8.5
+front_cap_thickness_mm: 9.0
 
-# Rear 2-tier coaxial electronics bay: ST B-G431B-ESC1 (30x41x12) + MT6701 (23x23x2.5) + 6x2.5 mm magnet
+# Rear 2-tier coaxial electronics bay: ST B-G431B-ESC1 (30x41x15.5 w/ caps) + MT6701 (23x23x2.5) + 6x2.5 mm magnet
 magnet_diameter_mm: 6.0
 magnet_thickness_mm: 2.5
 encoder_pcb_size_mm: 23.0
 encoder_mount_spacing_mm: 18.0
 esc_pcb_width_mm: 30.0
 esc_pcb_length_mm: 41.0
-rear_cover_height_mm: 31.0
+rear_cover_height_mm: 33.5

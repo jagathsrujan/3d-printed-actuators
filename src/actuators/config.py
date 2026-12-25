@@ -204,6 +204,7 @@ class HarmonicConfig:
     roller_bearing_id_mm: float = 5.0
     roller_bearing_od_mm: float = 16.0
     roller_bearing_width_mm: float = 5.0
+    rollers_per_lobe: int = 2
 
     @property
     def gear_ratio(self) -> float:
@@ -361,6 +362,54 @@ def load_cycloidal_config(path: Path | None = None) -> CycloidalConfig:
 def load_harmonic_config(path: Path | None = None) -> HarmonicConfig:
     cfg_path = path or (CONFIGS_DIR / "harmonic_default.yaml")
     cfg = HarmonicConfig(**_load_yaml(cfg_path))
+    cfg.validate()
+    return cfg
+
+
+@dataclass(frozen=True)
+class DynoQDD5010Config:
+    """Parametric 3D-printed benchtop dynamometer & backlash test rig for QDD-5010."""
+
+    name: str
+    print_profile: str
+    actuator_bolt_circle_mm: float
+    actuator_bolt_count: int
+    actuator_bolt_diameter_mm: float
+    actuator_output_bolt_circle_mm: float
+    actuator_output_bolt_count: int
+    actuator_output_bolt_diameter_mm: float
+    lever_arm_length_mm: float
+    lever_beam_width_mm: float
+    lever_beam_thickness_mm: float
+    load_cell_length_mm: float
+    load_cell_width_mm: float
+    load_cell_height_mm: float
+    load_cell_fixed_hole_pitch_mm: float
+    load_cell_load_hole_pitch_mm: float
+    magnet_diameter_mm: float
+    magnet_thickness_mm: float
+    encoder_pcb_size_mm: float
+    encoder_mount_spacing_mm: float
+    magnet_air_gap_mm: float
+    base_plate_thickness_mm: float
+
+    @property
+    def gear_ratio(self) -> float:
+        """1:1 direct torque arm ratio (100 mm calibrated moment arm)."""
+        return 1.0
+
+    def validate(self) -> None:
+        if self.lever_arm_length_mm < 50.0:
+            raise ValueError("lever_arm_length_mm must be >= 50.0 mm")
+        if not (0.8 <= self.magnet_air_gap_mm <= 1.7):
+            raise ValueError("magnet_air_gap_mm must be within [0.8, 1.7] mm for MT6701")
+        if self.load_cell_length_mm <= 40.0:
+            raise ValueError("load_cell_length_mm must exceed 40 mm")
+
+
+def load_dyno_qdd5010_config(path: Path | None = None) -> DynoQDD5010Config:
+    cfg_path = path or (CONFIGS_DIR / "dyno_qdd5010_default.yaml")
+    cfg = DynoQDD5010Config(**_load_yaml(cfg_path))
     cfg.validate()
     return cfg
 

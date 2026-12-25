@@ -70,3 +70,30 @@ Independent re-verification confirmed **21/21 parts watertight**, **`0.000 mm³`
 | **ASM-M3** | `harmonic` | MAJOR | Single `5 mm` `625ZZ` rollers sit `+3.25 mm` off-center (`56.3%` of teeth unbacked) and `Ø8.2 mm` seats/nuts rub bearing shields. Fix: `4× 625ZZ` (2 stacked/lobe = `10 mm` centered at `Z = 28.0 mm`, `83.3%` backed) + `Ø7.2 mm` inner-race seats & washer caps. |
 | **MECH-M5** | `planetary` | MEDIUM | `x_p = -0.30` undercuts `18T` planet (`x_min = -0.053`). Fix: `pressure_angle_deg: 25.0, x = 0` (`z_min = 11.20` -> zero undercut on both 12T & 18T). |
 | **THERM-N1** | `qdd5010` | INFO | `5010 360KV` @ `6.5:1`: continuous limit `5.05 A_rms` (`0.94 N·m`) in PETG vs `6.79 A_rms` (`1.26 N·m`) in PA-CF; `15 A_rms` peak burst = `2.79 N·m` (`<=15 s`); `PA-CF` stator mount strongly recommended above `1 N·m` continuous. |
+
+---
+
+## Wave 4 — Assembly Realism Overhaul & Phase 2 Bench Dynamometer (2026-12-25 19:55 UTC / 01:25 IST)
+
+### A. Verified Resolution of All 8 Wave 3 Assembly Realism Findings
+
+| ID | Target | BEFORE (Wave 3) | AFTER (Wave 4 — Proven) |
+|---|---|---|---|
+| **ASM-C1** | `qdd5010` (`sun_gear_hub`) | Blind `Ø3.0 mm` holes (0 bite) + stator bolt clash (`23.76 mm³`) | `6.0 mm` Ø26 mm collar w/ `2× Ø3.24×2.8 mm` 50°-coned bell grub-pin sockets (`±Y`) + side `+X` 52° teardrop M3 bore & top-loading M3 hex nut trap (`0.000 mm²` overhang) |
+| **ASM-C2** | `qdd5010` (`output_carrier` + `planet_retainer_ring`) | Rubs `657.98 mm²` of `6808ZZ` outer race; loose `Ø5.15` pins drop into bell | `0.8 mm` raised `Ø40–42.8 mm` inner-race shoulder (`rub = 0.000 mm³`), blind press-fit `Ø4.95 mm` pockets, + `2.5 mm` straddle `planet_retainer_ring` (`3× M3×22`, `+3.20 mm` gap above 5010 bell, `0.000 mm³` collision) |
+| **ASM-C3** | `qdd5010`, `dyno` | `M2.5` pilots `Ø2.50 mm` (`0.00 mm` bite) | All `M2.5` pilots **`Ø2.10 mm`** (`r = 1.05 mm`), proven via B-Rep go/no-go gauge |
+| **ASM-C4** | `qdd5010` | `6× M3 × 95 mm` SHCS unavailable in India | Two-stage India-stocked fasteners into opposing M3 brass heat-set inserts on `10 mm` scalloped `motor_stator_mount` ears: **`6× M3×35`** rear + **`6× M3×50`** front (max BOM bolt = **`50 mm <= 55 mm`**) |
+| **ASM-M1** | `qdd5010` (`rear_electronics_cover`) | Zero ESC XY retention, solder pad clash (`336 mm³`), `15 mm` bay pinches caps (`369.7 mm³`) | 4 corner L-cradles + X end-stops + 2 zip-tie slots clearing outer `5 mm` solder pads + **`17.5 mm`** Z-bay: **`0.000 mm³`** collision against `41×30×15.5 mm` expanded ESC twin; **`1.25 mm`** magnet air gap preserved |
+| **ASM-M2** | `qdd5010` (`motor_stator_mount`) | `90°` wire hole hits `encoder_bridge` (`125.66 mm³`) | Wire holes rotated to `start_angle_deg=0.0` (`0/120/240°`): **`0.000 mm³`** blockage |
+| **ASM-M3** | `harmonic` | `2× 625ZZ` `+3.25 mm` off-center; `Ø8.2 mm` seat shield rub | **`4× 625ZZ`** (`10.0 mm` stack in `Z ∈ [23, 33]`, **`0.00 mm`** axial offset, `83.3%` backed) + **`Ø7.2 mm`** seats + `M5×7×1` shim washers |
+| **MECH-M5** | `planetary` | `x_p = -0.30` undercut on `18T` planet | `pressure_angle_deg: 25.0, x = 0.0` (`z_min = 11.20` -> zero undercut on both 12T & 18T, `0.000 mm³` collisions) |
+
+### B. Phase 2 Bench Dynamometer & Backlash Rig (`dyno` + `firmware/dyno_esp32/`)
+
+- **3D-Printed Dyno Rig (`dyno_qdd5010_rig`, 4 support-free parts, `0.000 mm²` overhang, `0.000 mm³` collisions):**
+  - `dyno_base_frame` (`174×130×28 mm`), `torque_lever_arm` (`100.0 mm` calibrated arm, `20×10 mm` beam, `SF_PETG > 7.5`), `load_cell_anvil_cap`, `output_encoder_bridge` (`1.25 mm` output `MT6701` air gap, `Ø2.10 mm` M2.5 pilots).
+  - Verified against real `80×12.7×12.7 mm` `10 kg` HX711 load cell + `MT6701` + `Ø6×2.5 mm` magnet keep-out twins (`0` collisions).
+- **ESP32 Dyno Firmware (`firmware/dyno_esp32/`, Indian BOM ~₹1,058):**
+  - Portable C++17 `dyno_math.hpp` (`Hx711Scale`, `93.2 N` overload E-stop, `BacklashEstimator`, `EfficiencyCalculator`) verified via `g++ -std=c++17 -Wall -Wextra -Werror`.
+  - Synchronized 80 Hz ESP32 + `HX711` + output `MT6701` + 1 Mbps `SN65HVD230` TWAI CAN logger streaming CSV directly to `generate_datasheet.py`.
+  - Generated & visually verified reference 4-panel datasheet (`firmware/qdd_5010/host/sample_datasheet_sim.png`).

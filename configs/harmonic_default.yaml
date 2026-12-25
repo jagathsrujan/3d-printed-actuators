@@ -20,11 +20,12 @@ flexspline_cup_length_mm: 34.0     # Longer cup keeps PA12 cyclic bending strain
 flexspline_wall_thickness_mm: 1.2  # Thin flexible skirt (~3x 0.4mm perimeters)
 flexspline_base_thickness_mm: 4.0
 
-wave_generator_height_mm: 11.5
-radial_deflection_mm: 1.0          # Exact full 1.0 mm radial deflection via 2x 625ZZ rollers
+wave_generator_height_mm: 16.0
+radial_deflection_mm: 1.0          # Exact full 1.0 mm radial deflection via 4x 625ZZ (2 stacked/lobe)
 roller_bearing_id_mm: 5.0          # 625ZZ bearing (5 x 16 x 5 mm)
 roller_bearing_od_mm: 16.0
 roller_bearing_width_mm: 5.0
+rollers_per_lobe: 2                # 2x stacked 625ZZ per lobe = 10 mm centered on Z=28.0 mm teeth
 
 circular_spline_outer_diameter_mm: 80.0
 circular_spline_height_mm: 16.0

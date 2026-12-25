@@ -10,6 +10,7 @@ from typing import Callable
 
 from actuators.config import (
     load_cycloidal_config,
+    load_dyno_qdd5010_config,
     load_harmonic_config,
     load_planetary_config,
     load_print_profile,
@@ -18,6 +19,7 @@ from actuators.config import (
 from actuators.models import (
     ActuatorAssembly,
     build_cycloidal_actuator,
+    build_dyno_qdd5010_rig,
     build_harmonic_actuator,
     build_planetary_actuator,
     build_qdd_5010_actuator,
@@ -38,6 +40,7 @@ def _build_by_kind(
         "cycloidal": lambda: build_cycloidal_actuator(load_cycloidal_config(config_path), profile=profile),
         "harmonic": lambda: build_harmonic_actuator(load_harmonic_config(config_path), profile=profile),
         "qdd5010": lambda: build_qdd_5010_actuator(load_qdd_5010_config(config_path), profile=profile),
+        "dyno": lambda: build_dyno_qdd5010_rig(load_dyno_qdd5010_config(config_path), profile=profile),
     }
     if kind not in builders:
         raise ValueError(f"Unknown actuator kind '{kind}'. Choose from: {', '.join(builders)}")
@@ -46,7 +49,7 @@ def _build_by_kind(
 
 def _resolve_targets(target: str) -> list[str]:
     if target == "all":
-        return ["planetary", "cycloidal", "harmonic", "qdd5010"]
+        return ["planetary", "cycloidal", "harmonic", "qdd5010", "dyno"]
     return [target]
 
 
@@ -116,10 +119,34 @@ def cmd_build(args: argparse.Namespace) -> int:
                     print(
                         f"    [{hw_status}] QDD-5010 Hardware Twin: "
                         f"hw_vs_printed={len(hw.hardware_vs_printed)}, hw_vs_hw={len(hw.hardware_vs_hardware)}, "
-                        f"mag_gap={hw.magnet_air_gap_mm:.2f} mm, sun_gap={hw.motor_bell_to_sun_gap_mm:.2f} mm, "
-                        f"cap_gap={hw.ring_to_front_cap_gap_mm:.2f} mm, bolt_wall={hw.flange_bolt_edge_wall_mm:.2f} mm"
+                        f"mag_gap={hw.magnet_air_gap_mm:.2f} mm, rub={hw.bearing_outer_race_rub_mm3:.3f} mm^3, "
+                        f"wire_blk={hw.wire_drop_blockage_mm3:.3f} mm^3, m25_pilot={hw.m25_pilot_diameter_mm:.2f} mm, "
+                        f"max_bolt={hw.max_bom_bolt_length_mm:.0f} mm"
                     )
                     for issue in hw.issues:
+                        print(f"           - {issue}", file=sys.stderr)
+
+                if audit.harmonic_audit is not None:
+                    ha = audit.harmonic_audit
+                    ha_status = "PASS" if ha.passed else "FAIL"
+                    print(
+                        f"    [{ha_status}] Harmonic 4x625ZZ Rollers: "
+                        f"axial_offset={ha.roller_axial_offset_mm:.2f} mm, "
+                        f"seat_od={ha.roller_inner_race_seat_od_mm:.2f} mm, "
+                        f"carrier_clash={ha.roller_vs_carrier_mm3:.3f} mm^3"
+                    )
+                    for issue in ha.issues:
+                        print(f"           - {issue}", file=sys.stderr)
+
+                if audit.dyno_audit is not None:
+                    da = audit.dyno_audit
+                    da_status = "PASS" if da.passed else "FAIL"
+                    print(
+                        f"    [{da_status}] Dyno Rig Hardware Twin: "
+                        f"hw_vs_printed={len(da.hardware_vs_printed)}, hw_vs_hw={len(da.hardware_vs_hardware)}, "
+                        f"out_mag_gap={da.output_magnet_air_gap_mm:.2f} mm, m25_pilot={da.m25_pilot_diameter_mm:.2f} mm"
+                    )
+                    for issue in da.issues:
                         print(f"           - {issue}", file=sys.stderr)
                 if not audit.passed:
                     all_ok = False
@@ -174,7 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_build = sub.add_parser("build", help="Generate STEP/STL/3MF CAD files and BOM")
-    p_build.add_argument("target", choices=["planetary", "cycloidal", "harmonic", "qdd5010", "all"])
+    p_build.add_argument("target", choices=["planetary", "cycloidal", "harmonic", "qdd5010", "dyno", "all"])
     p_build.add_argument("--config", help="Path to a custom YAML actuator config")
     p_build.add_argument("--profile", help="Override print profile name from configs/print_profiles.yaml")
     p_build.add_argument("--out", default="outputs", help="Output directory (default: outputs)")
@@ -185,13 +212,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.set_defaults(func=cmd_build)
 
     p_info = sub.add_parser("info", help="Print kinematic specs and part list as JSON")
-    p_info.add_argument("target", choices=["planetary", "cycloidal", "harmonic", "qdd5010", "all"])
+    p_info.add_argument("target", choices=["planetary", "cycloidal", "harmonic", "qdd5010", "dyno", "all"])
     p_info.add_argument("--config", help="Path to a custom YAML actuator config")
     p_info.add_argument("--profile", help="Override print profile name")
     p_info.set_defaults(func=cmd_info)
 
     p_view = sub.add_parser("view", help="Preview assembled actuator in local VS Code OCP CAD Viewer")
-    p_view.add_argument("target", choices=["planetary", "cycloidal", "harmonic", "qdd5010"])
+    p_view.add_argument("target", choices=["planetary", "cycloidal", "harmonic", "qdd5010", "dyno"])
     p_view.add_argument("--config", help="Path to a custom YAML actuator config")
     p_view.add_argument("--profile", help="Override print profile name")
     p_view.set_defaults(func=cmd_view)

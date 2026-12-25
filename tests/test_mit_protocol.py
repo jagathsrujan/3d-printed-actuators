@@ -590,3 +590,130 @@ def test_host_loopback_and_datasheet_pipeline(tmp_path: Path) -> None:
     assert metrics["temp_rise_c"] > 0.2
     assert metrics["vbus_mean_v"] == pytest.approx(24.0, abs=0.1)
 
+
+DYNO_CPP_HARNESS = r"""
+#include "dyno_math.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <limits>
+
+int main() {
+  using namespace dyno;
+
+  // 1. Hx711Scale tare, 2-point dead-weight calibration (1.0 kg), 100 mm torque arm, overload guard
+  {
+    Hx711Scale scale;
+    scale.setTare(100000);
+    // Simulate 1.000 kg hanging mass -> 9.80665 N -> +420,000 counts above tare
+    if (!scale.calibrateWithKnownMassKg(520000, 1.0f)) return 10;
+    const float expected_cpn = 420000.0f / GRAVITY_M_S2;
+    if (std::fabs(scale.countsPerNewton() - expected_cpn) > 1.0f) return 11;
+
+    // 2.000 kg -> 19.6133 N -> 1.96133 N*m on 0.100 m arm
+    const int32_t raw_2kg = 100000 + 840000;
+    const TorqueReading r2 = scale.read(raw_2kg);
+    if (std::fabs(r2.force_n - 2.0f * GRAVITY_M_S2) > 1e-3f) return 12;
+    if (std::fabs(r2.torque_nm - 2.0f * GRAVITY_M_S2 * 0.100f) > 1e-4f) return 13;
+    if (r2.overload) return 14;
+    if (std::fabs(scale.raw_to_torque_nm(raw_2kg, 0.100f) - r2.torque_nm) > 1e-5f) return 15;
+
+    // Overload boundary: 9.4 kgf (~92.18 N <= 93.2 N) safe; 9.6 kgf (~94.14 N > 93.2 N) overload!
+    const int32_t raw_94 = 100000 + static_cast<int32_t>(9.4 * 420000.0);
+    const int32_t raw_96 = 100000 + static_cast<int32_t>(9.6 * 420000.0);
+    if (scale.isOverloaded(raw_94)) return 16;
+    if (!scale.isOverloaded(raw_96)) return 17;
+    if (!scale.read(raw_96).overload) return 18;
+    // Negative direction overload must also trip
+    const int32_t raw_neg96 = 100000 - static_cast<int32_t>(9.6 * 420000.0);
+    if (!scale.isOverloaded(raw_neg96)) return 19;
+
+    // Invalid calibration inputs rejected
+    if (scale.calibrateWithKnownMassKg(100000, 1.0f)) return 20;  // zero delta
+    if (scale.calibrateWithKnownMassKg(520000, 0.0f)) return 21;  // zero mass
+    if (scale.calibrateWithKnownMassKg(520000, -1.0f)) return 22; // negative mass
+  }
+
+  // 2. BacklashEstimator: exact arcmin recovery + static offset invariance
+  {
+    BacklashEstimator est;
+    const float gear_ratio = 6.5f;
+    const float static_offset = 0.42f;             // arbitrary alignment offset [rad]
+    const float half_bl_rad = 6.5f / (60.0f * RAD_TO_DEG);  // 13.0 arcmin peak-to-peak
+
+    // Sweep positive & negative contact flanks
+    est.addSample((0.5f + half_bl_rad + static_offset) * gear_ratio, gear_ratio, 0.5f);
+    est.addSample((0.5f - half_bl_rad + static_offset) * gear_ratio, gear_ratio, 0.5f);
+    est.addSample((-0.3f + half_bl_rad + static_offset) * gear_ratio, gear_ratio, -0.3f);
+
+    if (est.sampleCount() != 3u) return 30;
+    if (std::fabs(est.backlashArcmin() - 13.0f) > 0.02f) return 31;
+    if (std::fabs(est.backlashDeg() - (13.0f / 60.0f)) > 5e-4f) return 32;
+
+    // Invalid inputs rejected without corrupting state
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    if (est.addSample(qnan, gear_ratio, 0.0f)) return 33;
+    if (est.addSample(0.0f, 0.0f, 0.0f)) return 34;
+    if (est.sampleCount() != 3u) return 35;
+  }
+
+  // 3. EfficiencyCalculator: nominal motoring, near-zero power guard, regen/negative, clamp
+  {
+    // P_mech = 2.0 N*m * 10.0 rad/s = 20 W; P_elec = 24 V * 1.0 A = 24 W -> eta = 0.83333
+    const PowerMetrics pm = EfficiencyCalculator::evaluate(2.0f, 10.0f, 24.0f, 1.0f);
+    if (!pm.valid) return 40;
+    if (std::fabs(pm.p_mech_w - 20.0f) > 1e-4f) return 41;
+    if (std::fabs(pm.p_elec_w - 24.0f) > 1e-4f) return 42;
+    if (std::fabs(pm.efficiency - (20.0f / 24.0f)) > 1e-4f) return 43;
+
+    // Near-zero electrical power (< 1 W) -> invalid & 0.0
+    const PowerMetrics low_p = EfficiencyCalculator::evaluate(0.1f, 0.5f, 24.0f, 0.01f);
+    if (low_p.valid || low_p.efficiency != 0.0f) return 44;
+
+    // Negative mechanical power (braking/regen) -> invalid & 0.0
+    const PowerMetrics regen = EfficiencyCalculator::evaluate(-2.0f, 5.0f, 24.0f, 1.0f);
+    if (regen.valid || regen.efficiency != 0.0f) return 45;
+
+    // Measurement noise causing P_mech > P_elec -> clamped safely to 1.0
+    const float clamped = EfficiencyCalculator::computeEfficiency(5.0f, 10.0f, 24.0f, 1.0f);
+    if (std::fabs(clamped - 1.0f) > 1e-6f) return 46;
+
+    // NaN guard
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    if (EfficiencyCalculator::computeEfficiency(qnan, 10.0f, 24.0f, 1.0f) != 0.0f) return 47;
+  }
+
+  return 0;
+}
+"""
+
+
+def test_dyno_math_cpp_harness(tmp_path: Path) -> None:
+    dyno_include = REPO_ROOT / "firmware" / "dyno_esp32" / "include"
+    src = tmp_path / "dyno_harness.cpp"
+    exe = tmp_path / "dyno_harness"
+    src.write_text(DYNO_CPP_HARNESS, encoding="utf-8")
+
+    compile_proc = subprocess.run(
+        [
+            "g++",
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-O2",
+            f"-I{dyno_include}",
+            str(src),
+            "-o",
+            str(exe),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert compile_proc.returncode == 0, f"dyno_math.hpp compile failed:\n{compile_proc.stderr}"
+
+    run_proc = subprocess.run([str(exe)], capture_output=True, text=True, check=False)
+    assert run_proc.returncode == 0, f"dyno_math.hpp assertion failed (rc={run_proc.returncode}):\n{run_proc.stderr}"
+
+

@@ -11,23 +11,34 @@ Design, iterate, verify watertight meshes, and export exact B-Rep **`.step`** (f
 Our locked flagship actuator targets modern robotics (arms, quadrupeds, cobots) on an Indian student/startup budget (**~₹4,850–₹5,920/joint**):
 
 - **Motor:** `5010 360KV` pancake BLDC (`12N14P`, 7 pole pairs, 4 mm shaft, 16×19 mm M3 mount)
-- **Driver + MCU + CAN:** `ST B-G431B-ESC1` (`STM32G431CB` 170 MHz + CORDIC, 40A MOSFETs, 3-shunt current sense, onboard 1 Mbps `FDCAN1`)
-- **Encoder:** `MT6701` 14-bit magnetic encoder (ABZ quadrature → STM32 `TIM4` on `J8` `PB6/PB7/PB8`) + `Ø6×2.5 mm` N35 diametric magnet (`1.25 mm` verified air gap)
-- **Gearbox & Output:** **6.5:1** zero-undercut profile-shifted planetary (`12T / 27T / 66T`, `m = 1.25 mm`, `x = +0.35 / -0.35`, `SF_PETG = 4.33`) + integrated **`6808ZZ` (40×52×7 mm)** output slewing bearing + 2-tier coaxial rear electronics bay (9 support-free printable parts, `0.000 mm³` B-Rep collisions)
-- **Firmware:** PlatformIO (`ststm32@19.7.1`) + SimpleFOC 25 kHz FOC current loop + native `FDCAN1` **MIT Cheetah impedance control (`Kp, Kd, tau_ff`)** + VBUS/NTC/watchdog `SafetySupervisor` → [`firmware/qdd_5010/`](firmware/qdd_5010/README.md)
+- **Driver + MCU + CAN:** `ST B-G431B-ESC1` (`STM32G431CB` 170 MHz + CORDIC, 40A MOSFETs, 3-shunt current sense, onboard 1 Mbps `FDCAN1`, Page-63 CRC32 Flash calibration)
+- **Encoder:** `MT6701` 14-bit magnetic encoder (ABZ quadrature → STM32 `TIM4` on `J8` `PB6/PB7`, Z-index EXTI on `PB8`) + `Ø6×2.5 mm` N35 diametric magnet (`1.25 mm` verified air gap)
+- **Gearbox & Output:** **6.5:1** zero-undercut profile-shifted planetary (`12T / 27T / 66T`, `m = 1.25 mm`, `x = +0.35 / -0.35`, `SF_PETG = 4.33`) + straddle-mounted 2-plate carrier + **`6808ZZ` (40×52×7 mm)** bearing w/ inner-race relief step + two-stage India-stocked `M3×35`/`M3×50` fasteners (10 support-free printable parts, `0.000 mm³` B-Rep collisions)
+- **Firmware & Host Tools:** PlatformIO (`ststm32@19.7.1`) + SimpleFOC 25 kHz FOC + native `FDCAN1` **MIT Cheetah impedance control** + VBUS/NTC/watchdog `SafetySupervisor` → [`firmware/qdd_5010/`](firmware/qdd_5010/README.md)
 
 ![QDD-5010 Preview](docs/images/qdd5010_preview.png)
 
 ---
 
-## Included Parametric Actuators
+## Phase 2 Bench Dynamometer & Automated Datasheet Pipeline
 
-| Actuator | Default Ratio | Motor Interface | Printable Parts | Key Strength |
+Measure real stall/continuous torque, backlash (arcmin), step bandwidth, and thermal rise for **~₹1,058** in domestic Indian electronics (`ESP32 + HX711/10 kg load cell + MT6701 + SN65HVD230`) + 4 support-free 3D-printed parts (`actuators build dyno`):
+
+| 3D-Printed HX711/10 kg Dyno Rig (`dyno`) | Automated 4-Panel Datasheet Output (`generate_datasheet.py`) |
+|---|---|
+| ![Dyno Preview](docs/images/dyno_preview.png) | ![Sample Datasheet](firmware/qdd_5010/host/sample_datasheet_sim.png) |
+
+---
+
+## Included Parametric Assemblies
+
+| Target | Default Ratio | Hardware Stack | Printable Parts | Key Strength |
 |---|---:|---|---|---|
-| **QDD-5010 BLDC** (`qdd5010`) | **6.5:1** (`12 / 27 / 66` teeth, `m=1.25`, `x=±0.35`) | `5010 360KV` + `B-G431B-ESC1` + `MT6701` + `6808ZZ` | Rear Bay, Encoder Bridge, Magnet Cap, Stator Mount, Ring Housing, Sun Hub, Planets (×3), Carrier, Bearing Cap | Backdrivable QDD with true FOC torque/impedance control & 1 Mbps CAN |
-| **Planetary Gearbox** (`planetary`) | **5:1** (`12 / 18 / 48` teeth, `x=±0.30`, 3 planets) | NEMA 17 (5 mm D-shaft) | Sun, Planet (×3), Ring Housing, Carrier, Motor Mount | Zero-undercut shifted involute, scalloped bolt bosses, support-free |
-| **Cycloidal Drive** (`cycloidal`) | **11:1** (11 lobes, 12 ring pins, 1.5 mm ecc.) | NEMA 17 + 2× `6800ZZ` bearings | Ring-Pin Housing, Eccentric Cam, Cycloid Disc (48 pts/lobe), Output Carrier | High torque density, shock resistance, thick eccentric boss wall |
-| **Harmonic (Strain-Wave) Drive** (`harmonic`) | **30:1** (60/62 stub teeth, `2× 625ZZ` roller WG) | NEMA 17 (5 mm D-shaft) | Flexspline Cup (34 mm, 54° support-free bevel), Circular Spline, Roller WG Carrier | ~96.5% wave-generator efficiency, zero 48°–78° tooth clash, PA12/TPU safe |
+| **QDD-5010 BLDC** (`qdd5010`) | **6.5:1** (`12 / 27 / 66`, `m=1.25`, `x=±0.35`) | `5010 360KV` + `B-G431B-ESC1` + `MT6701` + `6808ZZ` | 10 parts (straddle carrier, 2-tier rear bay, L-cradle) | Backdrivable QDD w/ FOC torque/impedance, 1 Mbps CAN, India fasteners `<=50 mm` |
+| **QDD-5010 Dyno Rig** (`dyno`) | **1:1** (`100 mm` arm) | `10 kg` HX711 load cell + output `MT6701` + ESP32 | 4 parts (base cradle, 100 mm arm, anvil, encoder bridge) | Real N·m, arcmin backlash, step response & thermal characterization |
+| **Planetary Gearbox** (`planetary`) | **5:1** (`12 / 18 / 48`, `α=25°`, 3 planets) | NEMA 17 (5 mm D-shaft) | 5 parts (scalloped bolt bosses, zero undercut) | High efficiency, compact, support-free in PLA/PETG/PA-CF |
+| **Cycloidal Drive** (`cycloidal`) | **11:1** (11 lobes, 12 ring pins, 1.5 mm ecc.) | NEMA 17 + 2× `6800ZZ` bearings | 4 parts (`48 pts/lobe` disc, thick eccentric boss) | High torque density, shock resistance, near-zero backlash |
+| **Harmonic (Strain-Wave) Drive** (`harmonic`) | **30:1** (60/62 stub teeth, `4× 625ZZ` WG) | NEMA 17 (5 mm D-shaft) | 3 parts (34 mm cup, 50° bevel, centered `4× 625ZZ` WG) | ~96.5% WG efficiency, `83%` tooth backing, zero shield rub, PA12/TPU safe |
 
 ### Starter NEMA 17 Previews (Generated Headlessly)
 

@@ -8,6 +8,7 @@ import pytest
 
 from actuators.config import (
     load_cycloidal_config,
+    load_dyno_qdd5010_config,
     load_harmonic_config,
     load_planetary_config,
     load_print_profiles,
@@ -84,11 +85,13 @@ def test_qdd_5010_kinematics_and_validation() -> None:
         bad_cap.validate()
 
 
-def test_wave2_mechanical_config_upgrades() -> None:
+def test_wave2_and_wave4_mechanical_config_upgrades() -> None:
+    # MECH-M5: 25 deg pressure angle eliminates undercut on both 12T sun and 18T planet at x=0
     pcfg = load_planetary_config()
-    assert pcfg.sun_profile_shift == pytest.approx(0.30)
-    assert pcfg.planet_profile_shift == pytest.approx(-0.30)
-    assert pcfg.ring_profile_shift == pytest.approx(-0.30)
+    assert pcfg.pressure_angle_deg == pytest.approx(25.0)
+    assert pcfg.sun_profile_shift == pytest.approx(0.0)
+    assert pcfg.planet_profile_shift == pytest.approx(0.0)
+    assert pcfg.ring_profile_shift == pytest.approx(0.0)
     assert pcfg.housing_wall_mm >= 7.5
 
     ccfg = load_cycloidal_config()
@@ -101,6 +104,14 @@ def test_wave2_mechanical_config_upgrades() -> None:
     assert hcfg.flexspline_cup_length_mm == pytest.approx(34.0)
     assert hcfg.flexspline_wall_thickness_mm == pytest.approx(1.2)
     assert hcfg.roller_bearing_od_mm == pytest.approx(16.0)
+    assert hcfg.rollers_per_lobe == 2
+
+    dcfg = load_dyno_qdd5010_config()
+    assert dcfg.lever_arm_length_mm == pytest.approx(100.0)
+    assert 0.8 <= dcfg.magnet_air_gap_mm <= 1.7
+    bad_gap = replace(dcfg, magnet_air_gap_mm=2.5)
+    with pytest.raises(ValueError, match="magnet_air_gap_mm"):
+        bad_gap.validate()
 
 
 def test_mit_can_codec_roundtrip() -> None:

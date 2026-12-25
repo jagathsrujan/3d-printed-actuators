@@ -1,10 +1,11 @@
 """Parametric 3D-printable Harmonic (Strain-Wave) Drive Actuator.
 
-Wave 2 upgrades:
+Wave 2 + Wave 4 upgrades:
 - Stub involute teeth (h_a=0.55m, h_d=0.75m, backlash=0.15 mm) eliminate 48-78 deg tooth-tip collisions
 - 54-deg chamfered cone transition under flexspline gear rim -> 0.00 mm^2 unsupported FDM overhang
 - 34 mm cup length & 1.2 mm skirt wall keep PA12 cyclic bending strain fatigue-safe
-- 2x 625ZZ (5x16x5 mm) bearing-roller wave generator carrier (~96.5% efficiency vs ~29% solid plug)
+- ASM-M3: 4x 625ZZ (2 stacked/lobe = 10.0 mm roller width) centered at Z=28.0 mm (0.00 mm offset, 83.3% backed)
+          with Ø7.2 mm (r=3.6 mm) inner-race seats clearing bearing shields cleanly
 """
 
 from __future__ import annotations
@@ -64,7 +65,6 @@ def build_harmonic_actuator(
         circular_spline = circular_spline - m_hole
 
     # 2. Flexspline (thin-walled flexible cup — print in PA12 Nylon or TPU 95A)
-    # Closed output base at Z=0 -> thin flexible cylindrical skirt -> >50-deg chamfered gear rim -> stub teeth
     skirt_height = cfg.flexspline_cup_length_mm - cfg.tooth_face_width_mm
     chamfer_h = max(1.8, 1.35 * (r_flex_add - r_flex_root))  # >= 53 deg from horizontal -> 0.00 mm^2 overhang!
 
@@ -74,8 +74,6 @@ def build_harmonic_actuator(
         align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
     )
 
-    # Intersect extended stub gear teeth with a >53-deg frustum cone + cylinder envelope so every tooth
-    # gets a self-supporting lead-in bevel while tooth valleys remain open and support-free!
     gear_tall = make_external_gear_solid(
         teeth=cfg.flexspline_teeth,
         module_mm=cfg.module_mm,
@@ -102,7 +100,6 @@ def build_harmonic_actuator(
 
     flexspline = cup_outer + gear_chamfered
 
-    # Hollow out interior cup cavity above base thickness
     inner_cavity = bd.Cylinder(
         radius=r_flex_inner,
         height=cfg.flexspline_cup_length_mm - cfg.flexspline_base_thickness_mm + 2.0,
@@ -110,7 +107,6 @@ def build_harmonic_actuator(
     ).move(bd.Location((0, 0, cfg.flexspline_base_thickness_mm)))
     flexspline = flexspline - inner_cavity
 
-    # Output flange bolt holes + center pilot in closed base
     center_pilot = bd.Cylinder(
         radius=5.0,
         height=cfg.flexspline_base_thickness_mm + 2.0,
@@ -126,16 +122,18 @@ def build_harmonic_actuator(
         ).move(bd.Location((bx, by, -1.0)))
         flexspline = flexspline - b_hole
 
-    # 3. 2x 625ZZ (5x16x5 mm) Bearing-Roller Wave Generator Carrier
-    # Exact roller axle offset delivers full `radial_deflection_mm` push without XY-clearance loss!
+    # 3. ASM-M3: 4x 625ZZ (2 stacked/lobe = 10.0 mm roller stack) Centered Wave Generator Carrier
     roller_offset = r_flex_inner + cfg.radial_deflection_mm - 0.5 * cfg.roller_bearing_od_mm
     semi_major = r_flex_inner + cfg.radial_deflection_mm
     semi_minor = r_flex_inner - cfg.radial_deflection_mm
 
-    plate_h = max(4.5, cfg.wave_generator_height_mm - cfg.roller_bearing_width_mm - 1.0)
-    spacer_h = 1.0  # lifts 625ZZ inner race 1 mm off base plate so outer race spins friction-free
+    roller_stack_w = cfg.rollers_per_lobe * cfg.roller_bearing_width_mm  # 2 * 5.0 = 10.0 mm
+    spacer_h = 1.0
+    plate_h = max(4.5, cfg.wave_generator_height_mm - roller_stack_w - spacer_h)  # 5.0 mm base plate
+    wg_total_h = plate_h + spacer_h + roller_stack_w                              # 16.0 mm hub height
     hub_r = 8.0
-    end_r = 5.5     # carrier total reach = roller_offset + 5.5 < r_flex_inner (clears undeformed bore cleanly!)
+    end_r = 5.5
+    inner_race_seat_r = 3.6  # Ø7.2 mm strictly clears 625ZZ bearing shields!
 
     arm = bd.Box(
         2.0 * roller_offset,
@@ -145,7 +143,7 @@ def build_harmonic_actuator(
     )
     center_hub = bd.Cylinder(
         radius=hub_r,
-        height=cfg.wave_generator_height_mm,
+        height=wg_total_h,
         align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
     )
     wave_generator = arm + center_hub
@@ -157,22 +155,20 @@ def build_harmonic_actuator(
             align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
         ).move(bd.Location((sx, 0.0, 0.0)))
         inner_race_seat = bd.Cylinder(
-            radius=0.5 * cfg.roller_bearing_id_mm + 1.6,  # Ø8.2 mm seats 625ZZ inner race without rubbing shield
+            radius=inner_race_seat_r,  # Ø7.2 mm -> zero shield rub!
             height=spacer_h,
             align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
         ).move(bd.Location((sx, 0.0, plate_h)))
         wave_generator = wave_generator + end_boss + inner_race_seat
 
-    # D-shaft bore on wave generator center hub
     wg_bore = make_d_shaft_cutout(
         shaft_diameter_mm=cfg.motor_shaft_diameter_mm,
         flat_width_mm=cfg.motor_shaft_flat_mm,
-        length_mm=cfg.wave_generator_height_mm,
+        length_mm=wg_total_h,
         clearance_mm=profile.shaft_clearance_mm,
     )
     wave_generator = wave_generator - wg_bore
 
-    # 2x M5 axle bores for 625ZZ roller bearings
     axle_r = 0.5 * (cfg.roller_bearing_id_mm + profile.bearing_press_clearance_mm)
     for sx in (-roller_offset, roller_offset):
         axle_hole = bd.Cylinder(
@@ -182,12 +178,15 @@ def build_harmonic_actuator(
         ).move(bd.Location((sx, 0.0, -1.0)))
         wave_generator = wave_generator - axle_hole
 
-    # Assembled locations:
-    # Flexspline sits on Z=0 with its geared rim at Z in [skirt_height, cup_length]
-    # Circular spline and wave generator align coaxially with the geared rim
+    # Assembled Z alignment:
+    # Teeth span [skirt_height, cup_length] = [22.0, 34.0], midplane = 28.0 mm.
+    # Place wave_generator so the 10.0 mm 2-stacked 625ZZ roller pair spans [23.0, 33.0] -> exact 0.00 mm axial offset!
+    z_tooth_mid = skirt_height + 0.5 * cfg.tooth_face_width_mm            # 28.0 mm
+    z_roller_bottom = z_tooth_mid - 0.5 * roller_stack_w                  # 23.0 mm
+    z_wg = z_roller_bottom - (plate_h + spacer_h)                         # 17.0 mm
     z_mesh = skirt_height - 0.5 * (cfg.circular_spline_height_mm - cfg.tooth_face_width_mm)
-    z_wg = skirt_height + 0.5 * (cfg.tooth_face_width_mm - cfg.wave_generator_height_mm)
 
+    total_bearings = 2 * cfg.rollers_per_lobe
     parts = [
         PrintablePart(
             name="flexspline_cup",
@@ -213,15 +212,21 @@ def build_harmonic_actuator(
             quantity=1,
             recommended_material="PETG / PA-CF (rigid)",
             color="#E15759",
-            notes=f"Print flat; install 2x 625ZZ bearings on M5 axles at x=+/-{roller_offset:.2f} mm (96.5% eff).",
+            notes=f"Print flat; stack {cfg.rollers_per_lobe}x 625ZZ per lobe on Ø7.2 mm seats at x=+/-{roller_offset:.2f} mm (centered at Z={z_tooth_mid:.1f} mm).",
             assembled_locations=[bd.Location((0, 0, z_wg))],
         ),
     ]
 
     hardware_bom = [
-        BOMItem("NEMA 17 Stepper or BLDC Motor", 1, "5 mm D-shaft input", "Drives 2-roller wave generator carrier"),
-        BOMItem("625ZZ Ball Bearing", 2, "5 mm ID × 16 mm OD × 5 mm W", "Rolling wave generator cam followers (~96.5% eff)"),
-        BOMItem("M5 x 16 mm SHCS + Nyloc Nut", 2, "ISO 4762", "Axles for 625ZZ wave generator rollers"),
+        BOMItem("NEMA 17 Stepper or BLDC Motor", 1, "5 mm D-shaft input", "Drives 4-bearing roller wave generator"),
+        BOMItem(
+            "625ZZ Ball Bearing",
+            total_bearings,
+            f"5 mm ID × 16 mm OD × 5 mm W ({cfg.rollers_per_lobe}x stacked/lobe = {roller_stack_w:.0f} mm)",
+            "Centered on flexspline tooth midplane (83.3% backed, ~96.5% eff)",
+        ),
+        BOMItem("M5 x 20 mm SHCS + Nyloc Nut", 2, "ISO 4762", "Axles for stacked 625ZZ wave generator rollers"),
+        BOMItem("M5 x 7 mm OD x 1 mm Shim Washer", 2, "DIN 988 steel/brass inner-race shim", "Prevents M5 nyloc nut from rubbing 625ZZ shield"),
         BOMItem("M3 x 20 mm SHCS", cfg.mounting_bolt_count, "ISO 4762", "Fixes circular spline to actuator frame"),
         BOMItem("M3 x 10 mm SHCS", cfg.output_bolt_count, "ISO 4762", "Payload mount on flexspline base"),
         BOMItem("PTFE Dry Lube / Silicone Grease", 1, "Plastic-safe lubricant", "Light coat on stub gear teeth"),
@@ -235,8 +240,12 @@ def build_harmonic_actuator(
         "stub_tooth_coeffs_ha_hd": [cfg.addendum_coeff, cfg.dedendum_coeff],
         "flexspline_inner_diameter_mm": round(2.0 * r_flex_inner, 2),
         "wave_generator_axes_mm": [round(2.0 * semi_major, 2), round(2.0 * semi_minor, 2)],
-        "roller_bearing": "2x 625ZZ (5x16x5 mm)",
+        "roller_bearing": f"{total_bearings}x 625ZZ (5x16x5 mm, {roller_stack_w:.0f} mm stack/lobe)",
         "roller_center_offset_mm": round(roller_offset, 2),
+        "roller_inner_race_seat_od_mm": round(2.0 * inner_race_seat_r, 2),
+        "roller_z_range_mm": [round(z_roller_bottom, 2), round(z_roller_bottom + roller_stack_w, 2)],
+        "tooth_z_range_mm": [round(skirt_height, 2), round(cfg.flexspline_cup_length_mm, 2)],
+        "roller_axial_offset_mm": round((z_roller_bottom + 0.5 * roller_stack_w) - z_tooth_mid, 3),
         "circular_spline_od_mm": cfg.circular_spline_outer_diameter_mm,
         "total_assembled_height_mm": round(cfg.flexspline_cup_length_mm, 2),
     }

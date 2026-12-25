@@ -214,19 +214,23 @@ def generate_datasheet(
     ax2.plot(tau_bl, lost_arcmin, color="#34d399", linewidth=1.8, label="Hysteresis Loop")
     ax2.axhline(0.0, color="#64748b", linewidth=0.8)
     ax2.axvline(0.0, color="#64748b", linewidth=0.8)
+    bl_pad = max(3.5, 0.45 * float(np.max(np.abs(lost_arcmin))) if len(lost_arcmin) else 3.5)
+    ax2.set_ylim(float(np.min(lost_arcmin)) - bl_pad, float(np.max(lost_arcmin)) + bl_pad)
     ax2.text(
-        0.04,
-        0.88,
+        0.50,
+        0.50,
         f"Total Backlash: {metrics.backlash_arcmin:.2f} arcmin",
         transform=ax2.transAxes,
+        ha="center",
+        va="center",
         color="#f8fafc",
         fontsize=9.5,
-        bbox={"facecolor": "#0f172a", "edgecolor": "#34d399", "boxstyle": "round,pad=0.35"},
+        bbox={"facecolor": "#0f172a", "edgecolor": "#34d399", "boxstyle": "round,pad=0.4"},
     )
     ax2.set_title("2. Gearbox Backlash Hysteresis Loop", color="#f8fafc", fontsize=11, fontweight="bold")
     ax2.set_xlabel("Output Torque [N·m]", color=text_color)
     ax2.set_ylabel("Lost Motion (q_motor/R - q_out) [arcmin]", color=text_color)
-    ax2.legend(loc="lower right", facecolor="#0f172a", edgecolor="#475569", labelcolor=text_color, fontsize=8.5)
+    ax2.legend(loc="upper right", facecolor="#0f172a", edgecolor="#475569", labelcolor=text_color, fontsize=8.5)
 
     # Panel 3: Step Response & Bandwidth
     ax3 = axes[1, 0]
@@ -236,8 +240,8 @@ def generate_datasheet(
     ax3.plot(t_rel * 1000.0, data["q_des_rad"][step_mask], "--", color="#94a3b8", linewidth=1.5, label="Target q_des")
     ax3.plot(t_rel * 1000.0, data["q_out_rad"][step_mask], color="#a78bfa", linewidth=2.0, label="Output q_out")
     ax3.text(
-        0.52,
-        0.12,
+        0.48,
+        0.16,
         f"Rise (10-90%): {metrics.step_rise_time_ms:.1f} ms\n"
         f"Overshoot: {metrics.step_overshoot_pct:.1f}%\n"
         f"Bandwidth: {metrics.estimated_bandwidth_hz:.1f} Hz",
@@ -249,16 +253,17 @@ def generate_datasheet(
     ax3.set_title("3. Closed-Loop Step Response & Bandwidth", color="#f8fafc", fontsize=11, fontweight="bold")
     ax3.set_xlabel("Time [ms]", color=text_color)
     ax3.set_ylabel("Output Angle [rad]", color=text_color)
-    ax3.legend(facecolor="#0f172a", edgecolor="#475569", labelcolor=text_color, fontsize=8.5)
+    ax3.legend(loc="lower right", facecolor="#0f172a", edgecolor="#475569", labelcolor=text_color, fontsize=8.5)
 
     # Panel 4: Thermal Rise Curve
     ax4 = axes[1, 1]
     t_all = data["time_s"] - data["time_s"][0]
     ax4.plot(t_all, data["temp_c"], color="#fb7185", linewidth=2.0, label="Board NTC Temp [°C]")
     ax4.axhline(80.0, color="#ef4444", linestyle=":", linewidth=1.3, label="Fault Limit (80 °C)")
+    ax4.set_ylim(20.0, max(86.0, float(np.max(data["temp_c"])) + 8.0))
     ax4.text(
         0.04,
-        0.78,
+        0.72,
         f"Start: {metrics.temp_start_c:.1f} °C | Peak: {metrics.temp_peak_c:.1f} °C\n"
         f"ΔT: +{metrics.temp_rise_c:.2f} °C | Vbus: {metrics.vbus_mean_v:.1f} V",
         transform=ax4.transAxes,
@@ -269,7 +274,7 @@ def generate_datasheet(
     ax4.set_title("4. Thermal Rise Curve", color="#f8fafc", fontsize=11, fontweight="bold")
     ax4.set_xlabel("Elapsed Time [s]", color=text_color)
     ax4.set_ylabel("Temperature [°C]", color=text_color)
-    ax4.legend(loc="lower right", facecolor="#0f172a", edgecolor="#475569", labelcolor=text_color, fontsize=8.5)
+    ax4.legend(loc="center right", facecolor="#0f172a", edgecolor="#475569", labelcolor=text_color, fontsize=8.5)
 
     fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
     png_path.parent.mkdir(parents=True, exist_ok=True)

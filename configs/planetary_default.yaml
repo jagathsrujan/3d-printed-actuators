@@ -7,14 +7,14 @@ name: "planetary_5to1_nema17"
 print_profile: "pla_standard"
 
 module_mm: 1.5
-pressure_angle_deg: 20.0
+pressure_angle_deg: 25.0
 sun_teeth: 12
 planet_teeth: 18
 ring_teeth: 48
 num_planets: 3
-sun_profile_shift: 0.30
-planet_profile_shift: -0.30
-ring_profile_shift: -0.30
+sun_profile_shift: 0.0
+planet_profile_shift: 0.0
+ring_profile_shift: 0.0
 tip_shortening_coeff: 0.0
 
 gear_width_mm: 12.0

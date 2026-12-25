@@ -1,0 +1,35 @@
+# Phase 2 3D-Printed Benchtop Dynamometer & Backlash Test Rig for QDD-5010
+# Measures stall/dynamic torque (100.0 mm calibrated lever arm + 10 kg HX711 load cell)
+# and true output backlash in arcminutes (output-side MT6701 + Ø6x2.5 mm magnet at 1.25 mm air gap).
+
+name: "dyno_qdd5010_rig"
+print_profile: "petg_functional"
+
+# Matches QDD-5010 v3 scalloped flange & output carrier bolt patterns
+actuator_bolt_circle_mm: 93.19
+actuator_bolt_count: 6
+actuator_bolt_diameter_mm: 3.2
+actuator_output_bolt_circle_mm: 28.0
+actuator_output_bolt_count: 6
+actuator_output_bolt_diameter_mm: 3.2
+
+# Calibrated 100.0 mm torque lever arm (20 x 10 mm beam -> SF_PETG > 7.5 at 4.5 N.m)
+lever_arm_length_mm: 100.0
+lever_beam_width_mm: 20.0
+lever_beam_thickness_mm: 10.0
+
+# Standard 10 kg straight-bar HX711 load cell (80 x 12.7 x 12.7 mm, 2x M5 fixed + 2x M4 load)
+load_cell_length_mm: 80.0
+load_cell_width_mm: 12.7
+load_cell_height_mm: 12.7
+load_cell_fixed_hole_pitch_mm: 15.0
+load_cell_load_hole_pitch_mm: 15.0
+
+# Output-side MT6701 magnetic encoder (23 x 23 mm) + Ø6x2.5 mm diametric magnet
+magnet_diameter_mm: 6.0
+magnet_thickness_mm: 2.5
+encoder_pcb_size_mm: 23.0
+encoder_mount_spacing_mm: 18.0
+magnet_air_gap_mm: 1.25
+
+base_plate_thickness_mm: 12.0

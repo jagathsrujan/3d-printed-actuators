@@ -1,0 +1,16 @@
+{
+  "sample_count": 1600,
+  "kt_effective_nm_per_a": 0.13738,
+  "kt_r2": 0.999997,
+  "peak_torque_nm": 2.0601,
+  "peak_current_a": 15.0,
+  "backlash_arcmin": 14.298,
+  "step_rise_time_ms": 56.0,
+  "step_overshoot_pct": 0.0,
+  "step_settling_time_ms": 100.0,
+  "estimated_bandwidth_hz": 6.25,
+  "temp_start_c": 25.01,
+  "temp_peak_c": 32.16,
+  "temp_rise_c": 7.15,
+  "vbus_mean_v": 24.0
+}
