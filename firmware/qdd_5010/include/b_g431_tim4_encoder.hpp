@@ -3,19 +3,20 @@
 /**
  * Native STM32G431 TIM4 Hardware Quadrature Encoder Driver for ST B-G431B-ESC1.
  *
- * Why this replaces SimpleFOCDrivers' STM32HWEncoder on B-G431B-ESC1:
- *   1. In Arduino_Core_STM32's PeripheralPins_B_G431B_ESC1.c, PB_6/PB_7/PB_8 are
- *      commented out in PinMap_TIM[], causing STM32HWEncoder::init() to fail
- *      silently with a NULL timer handle and HardFault on the first read.
- *   2. Configures PB6 (J8.1 A+/H1 = TIM4_CH1) and PB7 (J8.2 B+/H2 = TIM4_CH2)
- *      explicitly on GPIO_AF2_TIM4 with hardware digital glitch filtering
+ * Features:
+ *   1. Directly configures PB6 (J8.1 A+/H1 = TIM4_CH1) and PB7 (J8.2 B+/H2 =
+ *      TIM4_CH2) on GPIO_AF2_TIM4 with hardware digital glitch filtering
  *      (IC1Filter = IC2Filter = 6) to reject 25 kHz 40A bridge switching noise.
- *   3. Calls HAL_TIM_Encoder_Start(&htim4_, TIM_CHANNEL_ALL) and seeds base
- *      Sensor::init() state cleanly.
+ *      (Fixes STM32HWEncoder's NULL-handle crash caused by commented-out PB6/PB7
+ *      entries in PeripheralPins_B_G431B_ESC1.c.)
+ *   2. Attaches rising-edge EXTI interrupt on PB8 (J8.3 Z+/H3) to count MT6701
+ *      Z-index pulses and latch TIM4->CNT at each index crossing for bench
+ *      index-integrity verification and optional index zero-capture.
  */
 
 #include <Arduino.h>
 #include <SimpleFOC.h>
+#include <cstdint>
 
 class B_G431_TIM4_Encoder : public Sensor {
  public:
@@ -41,13 +42,6 @@ class B_G431_TIM4_Encoder : public Sensor {
     gpio.Speed = GPIO_SPEED_FREQ_HIGH;
     gpio.Alternate = GPIO_AF2_TIM4;
     HAL_GPIO_Init(GPIOB, &gpio);
-
-    // Optional Z index input on PB8 (J8.3 Z+/H3) for diagnostics
-    GPIO_InitTypeDef gpio_z = {};
-    gpio_z.Pin = GPIO_PIN_8;
-    gpio_z.Mode = GPIO_MODE_INPUT;
-    gpio_z.Pull = GPIO_NOPULL;
-    HAL_GPIO_Init(GPIOB, &gpio_z);
 
     htim4_.Instance = TIM4;
     htim4_.Init.Prescaler = 0u;
@@ -80,6 +74,15 @@ class B_G431_TIM4_Encoder : public Sensor {
       return;
     }
 
+    // Configure PB8 (J8.3 Z+/H3) rising-edge capture for MT6701 Z-index diagnostics
+    pinMode(A_ENCODER_Z, INPUT);
+    active_instance_ = this;
+    index_pulse_count_ = 0u;
+    last_index_cnt_ = 0u;
+    index_seen_ = false;
+    zero_on_next_index_ = false;
+    attachInterrupt(digitalPinToInterrupt(A_ENCODER_Z), &B_G431_TIM4_Encoder::onIndexIsr, RISING);
+
     initialized_ = true;
     Sensor::init();
   }
@@ -87,6 +90,31 @@ class B_G431_TIM4_Encoder : public Sensor {
   bool isInitialized() const { return initialized_; }
   uint32_t getRawCount() const { return initialized_ ? static_cast<uint32_t>(TIM4->CNT) : 0u; }
   bool readIndexPin() const { return HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_8) == GPIO_PIN_SET; }
+
+  uint32_t getIndexCount() const { return index_pulse_count_; }
+  bool hasSeenIndex() const { return index_seen_; }
+  uint32_t getLastIndexRawCount() const { return last_index_cnt_; }
+
+  void resetIndexStats() {
+    noInterrupts();
+    index_pulse_count_ = 0u;
+    last_index_cnt_ = 0u;
+    index_seen_ = false;
+    zero_on_next_index_ = false;
+    interrupts();
+  }
+
+  /**
+   * Arm a one-shot hardware zero capture: the next PB8 Z-index rising edge will
+   * atomically latch the current TIM4->CNT and reset TIM4->CNT to 0.
+   */
+  void armOneShotIndexZero() {
+    noInterrupts();
+    zero_on_next_index_ = true;
+    interrupts();
+  }
+
+  bool isIndexZeroPending() const { return zero_on_next_index_; }
 
  protected:
   float getSensorAngle() override {
@@ -97,8 +125,30 @@ class B_G431_TIM4_Encoder : public Sensor {
   }
 
  private:
+  static void onIndexIsr() {
+    B_G431_TIM4_Encoder* self = active_instance_;
+    if (self == nullptr || !self->initialized_) {
+      return;
+    }
+    self->last_index_cnt_ = static_cast<uint32_t>(TIM4->CNT);
+    self->index_pulse_count_ = self->index_pulse_count_ + 1u;
+    self->index_seen_ = true;
+    if (self->zero_on_next_index_) {
+      TIM4->CNT = 0u;
+      self->zero_on_next_index_ = false;
+    }
+  }
+
+  static B_G431_TIM4_Encoder* active_instance_;
+
   uint32_t cpr_;
   uint32_t ic_filter_;
   bool initialized_ = false;
+  volatile uint32_t index_pulse_count_ = 0u;
+  volatile uint32_t last_index_cnt_ = 0u;
+  volatile bool index_seen_ = false;
+  volatile bool zero_on_next_index_ = false;
   TIM_HandleTypeDef htim4_ = {};
 };
+
+inline B_G431_TIM4_Encoder* B_G431_TIM4_Encoder::active_instance_ = nullptr;

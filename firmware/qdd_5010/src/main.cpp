@@ -7,10 +7,11 @@
  *   - MT6701 Encoder (1024 PPR ABZ -> 4096 CPR) on J8 solder pads:
  *       J8.1 A+/H1 -> PB6 (TIM4_CH1, AF2, ICFilter=6)
  *       J8.2 B+/H2 -> PB7 (TIM4_CH2, AF2, ICFilter=6)
- *       J8.3 Z+/H3 -> PB8 (optional index)
+ *       J8.3 Z+/H3 -> PB8 (EXTI rising-edge Z-index capture & pulse counter)
  *       J8.4 -> 5V_ESC, J8.5 -> GND
  *   - Onboard CAN Transceiver (TCAN330DCNT U2 + AS11P2TLRQ U1):
  *       PA11 (CAN_RX), PB9 (CAN_TX), PC11 (A_CAN_SHDN), PC14 (A_CAN_TERM)
+ *   - Persistent Flash Calibration Store: STM32G431CB Bank 1 Page 63 (0x0801F800)
  *   - DMA-sampled Analog Monitors (via _readADCVoltageLowSide, NEVER analogRead):
  *       PA0  (A_VBUS):        169k / 18k divider (gain 187/18 = 10.3889 V/V)
  *       PB14 (A_TEMPERATURE): +3.3V -- [10k NTC B=3455K] -- PB14 -- [4.7k] -- GND
@@ -19,10 +20,6 @@
  * Gearbox:
  *   QDD-5010 zero-undercut planetary (12T sun / 27T planets / 66T ring, m=1.25 mm)
  *   GEAR_RATIO = 1 + 66/12 = 6.5:1
- *
- * Safety State Machine:
- *   DISABLED -> CALIBRATING -> DISABLED (coasting Hi-Z) -> ARMED <-> DISABLED
- *   Any fault latches FAULT (immediate motor.disable() Hi-Z).
  */
 
 #include <Arduino.h>
@@ -31,6 +28,7 @@
 #include <cstdint>
 
 #include "b_g431_fdcan.hpp"
+#include "b_g431_flash_cfg.hpp"
 #include "b_g431_tim4_encoder.hpp"
 #include "mit_protocol.hpp"
 
@@ -65,19 +63,27 @@ LowsideCurrentSense current_sense(0.003f, -64.0f / 7.0f, A_OP1_OUT, A_OP2_OUT, A
 B_G431_TIM4_Encoder encoder(MT6701_ABZ_PPR, TIM4_IC_FILTER);
 B_G431_FDCAN can_bus;
 
-// ---------------- Control & Safety State ----------------
-static qdd::SafetyConfig makeSafetyConfig() {
+// ---------------- Runtime Config (Defaults or Loaded from Flash Page 63) ----------------
+static uint8_t active_node_id = static_cast<uint8_t>(QDD_CAN_NODE_ID);
+static float active_gear_ratio = GEAR_RATIO;
+static float active_current_limit_a = CURRENT_LIMIT_A;
+static bool cal_loaded_from_flash = false;
+
+static qdd::SafetyConfig makeSafetyConfig(float current_limit_a,
+                                          float vbus_min_v = 9.0f,
+                                          float vbus_max_v = 27.5f,
+                                          float temp_max_c = 80.0f) {
   qdd::SafetyConfig cfg = {};
-  cfg.vbus_min_v = 9.0f;
-  cfg.vbus_max_v = 27.5f;
-  cfg.temp_max_c = 80.0f;
-  cfg.overcurrent_a = (CURRENT_LIMIT_A * 1.5f < 25.0f) ? (CURRENT_LIMIT_A * 1.5f) : 25.0f;
+  cfg.vbus_min_v = vbus_min_v;
+  cfg.vbus_max_v = vbus_max_v;
+  cfg.temp_max_c = temp_max_c;
+  cfg.overcurrent_a = (current_limit_a * 1.5f < 25.0f) ? (current_limit_a * 1.5f) : 25.0f;
   cfg.overcurrent_samples = 5u;
   cfg.watchdog_timeout_ms = 250u;
   return cfg;
 }
 
-static qdd::SafetySupervisor safety(makeSafetyConfig());
+static qdd::SafetySupervisor safety(makeSafetyConfig(CURRENT_LIMIT_A));
 static qdd::MitCommand mit_cmd = {};
 static float q_zero_offset = 0.0f;
 static float vbus_filtered_v = 0.0f;
@@ -143,12 +149,12 @@ static void sampleSensorsFromDma(bool seed) {
 }
 
 static void sendMitCanReply() {
-  const float q_out = (motor.shaftAngle() / GEAR_RATIO) - q_zero_offset;
-  const float dq_out = motor.shaftVelocity() / GEAR_RATIO;
-  const float tau_meas = motor.current.q * KT_MOTOR * GEAR_RATIO;
+  const float q_out = (motor.shaftAngle() / active_gear_ratio) - q_zero_offset;
+  const float dq_out = motor.shaftVelocity() / active_gear_ratio;
+  const float tau_meas = motor.current.q * KT_MOTOR * active_gear_ratio;
 
   qdd::MitFeedback fb = {};
-  fb.node_id = static_cast<uint8_t>(QDD_CAN_NODE_ID);
+  fb.node_id = active_node_id;
   fb.p_meas = q_out;
   fb.v_meas = dq_out;
   fb.t_meas = tau_meas;
@@ -162,11 +168,14 @@ static void sendDiagCanFrame() {
   qdd::DiagTelemetry d = {};
   d.state = safety.state();
   d.fault_flags = safety.faults();
-  const float vbus_clamped = (vbus_filtered_v < 0.0f) ? 0.0f : (vbus_filtered_v > 65.0f ? 65.0f : vbus_filtered_v);
+  const float vbus_clamped =
+      (vbus_filtered_v < 0.0f) ? 0.0f : (vbus_filtered_v > 65.0f ? 65.0f : vbus_filtered_v);
   d.vbus_mv = static_cast<uint16_t>(vbus_clamped * 1000.0f + 0.5f);
-  const float temp_clamped = (temp_filtered_c < -50.0f) ? -50.0f : (temp_filtered_c > 200.0f ? 200.0f : temp_filtered_c);
+  const float temp_clamped =
+      (temp_filtered_c < -50.0f) ? -50.0f : (temp_filtered_c > 200.0f ? 200.0f : temp_filtered_c);
   d.temp_dc = static_cast<int16_t>(temp_clamped * 10.0f);
-  const float iq_clamped = (motor.current.q < -32.0f) ? -32.0f : (motor.current.q > 32.0f ? 32.0f : motor.current.q);
+  const float iq_clamped =
+      (motor.current.q < -32.0f) ? -32.0f : (motor.current.q > 32.0f ? 32.0f : motor.current.q);
   d.iq_ma = static_cast<int16_t>(iq_clamped * 1000.0f);
 
   uint8_t payload[8] = {};
@@ -178,19 +187,15 @@ static void updateStatusLed(uint32_t now_ms) {
   bool led_on = false;
   switch (safety.state()) {
     case qdd::ActuatorState::DISABLED:
-      // Slow 1 Hz heartbeat (100 ms pulse)
       led_on = (now_ms % 1000u) < 100u;
       break;
     case qdd::ActuatorState::CALIBRATING:
-      // Fast 10 Hz blink
       led_on = ((now_ms / 50u) % 2u) == 0u;
       break;
     case qdd::ActuatorState::ARMED:
-      // Solid ON
       led_on = true;
       break;
     case qdd::ActuatorState::FAULT: {
-      // Double-flash fault indicator every 1 s
       const uint32_t phase = now_ms % 1000u;
       led_on = (phase < 100u) || (phase >= 200u && phase < 300u);
       break;
@@ -210,12 +215,14 @@ static void updateStatusLed(uint32_t now_ms) {
 //   D<val>   -> Set virtual damping Kd [N*m*s/rad]
 //   F<Nm>    -> Set feedforward torque t_ff [N*m]
 //   Z        -> Zero output angle at current position
-//   S        -> Print live status (state, faults, VBUS, NTC, q, dq, Iq)
+//   W        -> Write (save) FOC calibration to STM32G4 Flash Page 63 (CRC32)
+//   R        -> Reset (erase) saved Flash calibration (reboot to re-align)
+//   S        -> Print live status (state, faults, VBUS, NTC, q, dq, Iq, Z-index)
 Commander commander(Serial);
 
 static void printStatus() {
-  const float q_out = (motor.shaftAngle() / GEAR_RATIO) - q_zero_offset;
-  const float dq_out = motor.shaftVelocity() / GEAR_RATIO;
+  const float q_out = (motor.shaftAngle() / active_gear_ratio) - q_zero_offset;
+  const float dq_out = motor.shaftVelocity() / active_gear_ratio;
   Serial.print("STATE=");
   Serial.print(stateName(safety.state()));
   Serial.print(" FAULTS=0x");
@@ -230,15 +237,19 @@ static void printStatus() {
   Serial.print(dq_out, 2);
   Serial.print("rad/s IQ=");
   Serial.print(motor.current.q, 2);
-  Serial.println("A");
+  Serial.print("A IDX=");
+  Serial.print(encoder.getIndexCount());
+  Serial.print("@");
+  Serial.print(encoder.getLastIndexRawCount());
+  Serial.print(" CAL=");
+  Serial.println(cal_loaded_from_flash ? "FLASH" : "RAM");
 }
 
 void onEnable(char* cmd) {
   const bool want_arm = (atoi(cmd) != 0);
   if (want_arm) {
-    // Bench Serial arming disables the 250 ms CAN watchdog so manual testing is ergonomic
     if (safety.requestArm(millis(), vbus_filtered_v, temp_filtered_c, false)) {
-      mit_cmd.p_des = (motor.shaftAngle() / GEAR_RATIO) - q_zero_offset;
+      mit_cmd.p_des = (motor.shaftAngle() / active_gear_ratio) - q_zero_offset;
       mit_cmd.v_des = 0.0f;
       mit_cmd.t_ff = 0.0f;
       if (mit_cmd.kp == 0.0f && mit_cmd.kd == 0.0f) {
@@ -274,13 +285,54 @@ void onClearFaults(char* /*cmd*/) {
   }
 }
 
+void onSaveFlash(char* /*cmd*/) {
+  if (!safety.isCalibrated()) {
+    Serial.println("ERROR: Cannot save — motor is not calibrated.");
+    return;
+  }
+  // Always put MOSFET bridge Hi-Z before erasing/programming single-bank Flash
+  safety.requestDisarm();
+  enforceMotorBridgeState();
+
+  qdd::CalibrationRecord rec = {};
+  rec.node_id = active_node_id;
+  rec.sensor_direction = (motor.sensor_direction == Direction::CCW) ? -1 : 1;
+  rec.zero_electric_angle = motor.zero_electric_angle;
+  rec.gear_ratio = active_gear_ratio;
+  rec.current_limit_a = active_current_limit_a;
+  rec.vbus_min_v = safety.config().vbus_min_v;
+  rec.vbus_max_v = safety.config().vbus_max_v;
+  rec.temp_max_c = safety.config().temp_max_c;
+
+  if (qdd_flash::saveCalibration(rec)) {
+    cal_loaded_from_flash = true;
+    qdd::CalibrationRecord verify = {};
+    qdd_flash::loadCalibration(verify);
+    Serial.print("Saved calibration to Flash Page 63 (0x0801F800), CRC32=0x");
+    Serial.println(verify.crc32, HEX);
+  } else {
+    Serial.println("ERROR: Flash calibration save failed!");
+  }
+}
+
+void onResetFlash(char* /*cmd*/) {
+  safety.requestDisarm();
+  enforceMotorBridgeState();
+  if (qdd_flash::eraseCalibration()) {
+    cal_loaded_from_flash = false;
+    Serial.println("Erased Flash calibration (Page 63). Reboot to run FOC alignment.");
+  } else {
+    Serial.println("ERROR: Flash page erase failed!");
+  }
+}
+
 void onPos(char* cmd) { commander.scalar(&mit_cmd.p_des, cmd); }
 void onVel(char* cmd) { commander.scalar(&mit_cmd.v_des, cmd); }
 void onKp(char* cmd) { commander.scalar(&mit_cmd.kp, cmd); }
 void onKd(char* cmd) { commander.scalar(&mit_cmd.kd, cmd); }
 void onTauFF(char* cmd) { commander.scalar(&mit_cmd.t_ff, cmd); }
 void onZero(char* /*cmd*/) {
-  q_zero_offset = motor.shaftAngle() / GEAR_RATIO;
+  q_zero_offset = motor.shaftAngle() / active_gear_ratio;
   mit_cmd.p_des = 0.0f;
   Serial.println("Zeroed output shaft angle.");
 }
@@ -296,8 +348,7 @@ static void pollAndHandleCan(uint32_t now_ms) {
       switch (decoded.special) {
         case qdd::MitSpecialCmd::EnterMotorMode:
           if (safety.requestArm(now_ms, vbus_filtered_v, temp_filtered_c, true)) {
-            // Start with zero torque until host streams an impedance command
-            mit_cmd.p_des = (motor.shaftAngle() / GEAR_RATIO) - q_zero_offset;
+            mit_cmd.p_des = (motor.shaftAngle() / active_gear_ratio) - q_zero_offset;
             mit_cmd.v_des = 0.0f;
             mit_cmd.kp = 0.0f;
             mit_cmd.kd = 0.0f;
@@ -315,7 +366,7 @@ static void pollAndHandleCan(uint32_t now_ms) {
           sendMitCanReply();
           break;
         case qdd::MitSpecialCmd::ZeroSensor:
-          q_zero_offset = motor.shaftAngle() / GEAR_RATIO;
+          q_zero_offset = motor.shaftAngle() / active_gear_ratio;
           mit_cmd.p_des = 0.0f;
           sendMitCanReply();
           break;
@@ -341,7 +392,27 @@ void setup() {
   delay(300);
   Serial.println("\n=== QDD-5010 Production FOC + MIT CAN Firmware (6.5:1) ===");
 
-  // 1. Native STM32G431 TIM4 hardware quadrature encoder on PB6/PB7
+  // 0. Attempt to load persistent calibration from STM32G431CB Flash Page 63
+  qdd::CalibrationRecord saved_cal = {};
+  if (qdd_flash::loadCalibration(saved_cal)) {
+    cal_loaded_from_flash = true;
+    active_node_id = saved_cal.node_id;
+    active_gear_ratio = saved_cal.gear_ratio;
+    active_current_limit_a = saved_cal.current_limit_a;
+    safety.setConfig(makeSafetyConfig(
+        saved_cal.current_limit_a, saved_cal.vbus_min_v, saved_cal.vbus_max_v, saved_cal.temp_max_c));
+    motor.sensor_direction = (saved_cal.sensor_direction < 0) ? Direction::CCW : Direction::CW;
+    motor.zero_electric_angle = saved_cal.zero_electric_angle;
+    Serial.print("Loaded Flash calibration (Page 63, CRC32=0x");
+    Serial.print(saved_cal.crc32, HEX);
+    Serial.print(", zero_el=");
+    Serial.print(saved_cal.zero_electric_angle, 4);
+    Serial.println(" rad)");
+  } else {
+    Serial.println("No valid Flash calibration found; will run FOC sensor alignment.");
+  }
+
+  // 1. Native STM32G431 TIM4 hardware quadrature encoder on PB6/PB7 + PB8 Z-index
   encoder.init();
   if (!encoder.isInitialized()) {
     Serial.println("ERROR: TIM4 encoder init failed!");
@@ -388,13 +459,13 @@ void setup() {
   }
 
   // 5. Initialize FDCAN1 AFTER current_sense.init() (b_g431_mcu.cpp calls HAL_Init())
-  if (!can_bus.init(static_cast<uint8_t>(QDD_CAN_NODE_ID),
+  if (!can_bus.init(active_node_id,
                     static_cast<uint16_t>(QDD_CAN_MASTER_ID),
                     QDD_CAN_ENABLE_TERM != 0)) {
     Serial.println("WARNING: FDCAN1 init failed! Serial Commander remains active.");
   } else {
     Serial.print("FDCAN1 ready @ 1 Mbps (node_id=");
-    Serial.print(QDD_CAN_NODE_ID);
+    Serial.print(active_node_id);
     Serial.print(", master_id=");
     Serial.print(QDD_CAN_MASTER_ID);
     Serial.print(", term=");
@@ -407,7 +478,7 @@ void setup() {
   motor.torque_controller = TorqueControlType::foc_current;
   motor.controller = MotionControlType::torque;
   motor.voltage_sensor_align = 0.4f;  // ~1.6-2.5A on 0.15-0.25 Ohm 5010 stator (safe for 3A PSU)
-  motor.current_limit = CURRENT_LIMIT_A;
+  motor.current_limit = active_current_limit_a;
   motor.voltage_limit = VOLTAGE_LIMIT_V;
 
   // Physically derived ~500 Hz starter current-loop gains for 5010 (~0.1 Ohm, ~35 uH)
@@ -422,6 +493,7 @@ void setup() {
   motor.useMonitoring(Serial);
 
   // 7. Run sensor/FOC calibration only if hardware & VBUS/NTC checks pass
+  //    (If cal_loaded_from_flash == true, SimpleFOC skips alignment spin -> instant ready!)
   safety.update(millis(), vbus_filtered_v, temp_filtered_c, 0.0f);
   if (safety.beginCalibration()) {
     updateStatusLed(millis());
@@ -431,8 +503,12 @@ void setup() {
     if (!foc_ok) {
       Serial.println("ERROR: FOC alignment failed! Check MT6701 magnet gap (1.0-1.5 mm) & J8 ABZ wiring.");
     } else {
-      q_zero_offset = motor.shaftAngle() / GEAR_RATIO;
-      Serial.println("FOC calibration complete -> DISABLED (Hi-Z).");
+      q_zero_offset = motor.shaftAngle() / active_gear_ratio;
+      if (cal_loaded_from_flash) {
+        Serial.println("Instant FOC ready from Flash -> DISABLED (Hi-Z).");
+      } else {
+        Serial.println("FOC calibration complete -> DISABLED (Hi-Z). Send 'W' to save to Flash.");
+      }
     }
   } else {
     Serial.print("Skipping FOC calibration due to pre-check fault: 0x");
@@ -452,7 +528,9 @@ void setup() {
   commander.add('D', onKd, "Damper Kd [N*m*s/rad]");
   commander.add('F', onTauFF, "Feedforward torque [N*m]");
   commander.add('Z', onZero, "Zero output position");
-  commander.add('S', onStatus, "Print live telemetry & faults");
+  commander.add('W', onSaveFlash, "Save calibration to Flash (Page 63)");
+  commander.add('R', onResetFlash, "Erase saved Flash calibration");
+  commander.add('S', onStatus, "Print live telemetry, faults & Z-index");
 
   printStatus();
   sendDiagCanFrame();
@@ -476,10 +554,10 @@ void loop() {
   // 3. Fast inner FOC loop when ARMED; passive encoder tracking when DISABLED/FAULT
   if (safety.state() == qdd::ActuatorState::ARMED) {
     motor.loopFOC();
-    const float q_out = (motor.shaftAngle() / GEAR_RATIO) - q_zero_offset;
-    const float dq_out = motor.shaftVelocity() / GEAR_RATIO;
+    const float q_out = (motor.shaftAngle() / active_gear_ratio) - q_zero_offset;
+    const float dq_out = motor.shaftVelocity() / active_gear_ratio;
     const float iq_cmd = qdd::compute_mit_iq_cmd(
-        mit_cmd, q_out, dq_out, GEAR_RATIO, KT_MOTOR, CURRENT_LIMIT_A);
+        mit_cmd, q_out, dq_out, active_gear_ratio, KT_MOTOR, active_current_limit_a);
     motor.move(iq_cmd);
   } else {
     encoder.update();

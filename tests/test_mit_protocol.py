@@ -15,19 +15,23 @@ using ``g++ -std=c++17 -Wall -Wextra -Werror`` and verifies:
 from __future__ import annotations
 
 import importlib.util
+import json
 import math
 import random
 import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIRMWARE_DIR = REPO_ROOT / "firmware" / "qdd_5010"
 INCLUDE_DIR = FIRMWARE_DIR / "include"
-CODEC_PATH = FIRMWARE_DIR / "host" / "mit_can_codec.py"
+HOST_DIR = FIRMWARE_DIR / "host"
+CODEC_PATH = HOST_DIR / "mit_can_codec.py"
 
 
 def _load_codec():
@@ -245,6 +249,59 @@ static int run_unit_assertions() {
     }
   }
 
+  // 7. IEEE CRC-32 standard check vector ("123456789" -> 0xCBF43926) & CalibrationRecord
+  {
+    const uint8_t check_vec[9] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    if (crc32(check_vec, 9u) != 0xCBF43926u) return 100;
+
+    CalibrationRecord rec = {};
+    rec.node_id = 3u;
+    rec.sensor_direction = -1;
+    rec.zero_electric_angle = 2.71828f;
+    rec.gear_ratio = 6.5f;
+    rec.current_limit_a = 12.0f;
+    rec.vbus_min_v = 9.5f;
+    rec.vbus_max_v = 27.0f;
+    rec.temp_max_c = 78.0f;
+
+    uint8_t raw[CALIBRATION_RECORD_SIZE] = {};
+    serialize_calibration(rec, raw);
+
+    CalibrationRecord dec = {};
+    if (!deserialize_calibration(raw, dec)) return 101;
+    if (dec.magic != CALIBRATION_MAGIC || dec.version != CALIBRATION_VERSION) return 102;
+    if (dec.node_id != 3u || dec.sensor_direction != -1) return 103;
+    if (std::fabs(dec.zero_electric_angle - rec.zero_electric_angle) > 1e-6f) return 104;
+    if (std::fabs(dec.gear_ratio - 6.5f) > 1e-6f) return 105;
+    if (std::fabs(dec.current_limit_a - 12.0f) > 1e-6f) return 106;
+    if (std::fabs(dec.vbus_min_v - 9.5f) > 1e-6f || std::fabs(dec.vbus_max_v - 27.0f) > 1e-6f) return 107;
+    if (std::fabs(dec.temp_max_c - 78.0f) > 1e-6f) return 108;
+
+    // Every single 1-bit flip across all 48 bytes (384 bit flips) MUST fail CRC/magic/version!
+    for (uint32_t byte_i = 0u; byte_i < CALIBRATION_RECORD_SIZE; ++byte_i) {
+      for (int bit = 0; bit < 8; ++bit) {
+        uint8_t corrupted[CALIBRATION_RECORD_SIZE] = {};
+        std::memcpy(corrupted, raw, CALIBRATION_RECORD_SIZE);
+        corrupted[byte_i] ^= static_cast<uint8_t>(1u << bit);
+        CalibrationRecord bad_out = {};
+        if (deserialize_calibration(corrupted, bad_out)) return 109;
+      }
+    }
+
+    // Erased Flash (all 0xFF) and zeroed Flash (all 0x00) must fail
+    uint8_t erased[CALIBRATION_RECORD_SIZE];
+    std::memset(erased, 0xFF, sizeof(erased));
+    if (deserialize_calibration(erased, dec)) return 110;
+    std::memset(erased, 0x00, sizeof(erased));
+    if (deserialize_calibration(erased, dec)) return 111;
+
+    // Semantically invalid sensor_direction=0 with valid CRC must still fail
+    CalibrationRecord bad_sem = rec;
+    bad_sem.sensor_direction = 0;
+    serialize_calibration(bad_sem, raw);
+    if (deserialize_calibration(raw, dec)) return 112;
+  }
+
   return 0;
 }
 
@@ -293,6 +350,17 @@ int main() {
       if (!parse_hex(hex, raw, 8)) return 99;
       qdd::MitDecodedRx dec = qdd::decode_mit_rx_frame(raw);
       std::printf("%u %u\n", static_cast<unsigned>(dec.kind), static_cast<unsigned>(dec.special));
+    } else if (op == "CAL") {
+      qdd::CalibrationRecord rec = {};
+      unsigned int nid = 1;
+      int dir = 1;
+      iss >> nid >> dir >> rec.zero_electric_angle >> rec.gear_ratio >> rec.current_limit_a;
+      rec.node_id = static_cast<uint8_t>(nid);
+      rec.sensor_direction = static_cast<int8_t>(dir);
+      uint8_t raw[qdd::CALIBRATION_RECORD_SIZE] = {};
+      qdd::serialize_calibration(rec, raw);
+      print_hex(raw, qdd::CALIBRATION_RECORD_SIZE);
+      std::printf("\n");
     }
   }
   return 0;
@@ -440,3 +508,85 @@ def test_cpp_unit_assertions_and_cross_language_bit_exactness(cpp_harness_bin: P
     assert out_lines[idx + 1] == "2 2"  # Special, ExitMotorMode
     assert out_lines[idx + 2] == "2 3"  # Special, ZeroSensor
     assert out_lines[idx + 3] == "0 0"  # Invalid, None
+
+
+def test_cpp_calibration_crc32_matches_python_zlib(cpp_harness_bin: Path) -> None:
+    proc = subprocess.run(
+        [str(cpp_harness_bin)],
+        input="CAL 5 -1 1.23456 6.5 10.0\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"C++ harness failed:\n{proc.stderr}"
+    raw = bytes.fromhex(proc.stdout.strip())
+    assert len(raw) == 48
+    assert raw[:4] == b"1DDQ"  # 0x51444431 little-endian
+    stored_crc = struct.unpack("<I", raw[44:48])[0]
+    py_crc = zlib.crc32(raw[:44]) & 0xFFFFFFFF
+    assert stored_crc == py_crc
+
+
+def test_host_loopback_and_datasheet_pipeline(tmp_path: Path) -> None:
+    csv_path = tmp_path / "telemetry.csv"
+    png_path = tmp_path / "qdd_datasheet.png"
+    json_path = tmp_path / "metrics.json"
+
+    # 1. Run qdd_host.py in deterministic physics simulator mode -> CSV
+    host_proc = subprocess.run(
+        [
+            sys.executable,
+            str(HOST_DIR / "qdd_host.py"),
+            "--backend",
+            "sim",
+            "--mode",
+            "characterize",
+            "--rate-hz",
+            "200",
+            "--output",
+            str(csv_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert host_proc.returncode == 0, f"qdd_host.py failed:\n{host_proc.stderr}"
+    assert csv_path.exists() and csv_path.stat().st_size > 1000
+
+    # 2. Run generate_datasheet.py -> 4-panel PNG + JSON summary
+    ds_proc = subprocess.run(
+        [
+            sys.executable,
+            str(HOST_DIR / "generate_datasheet.py"),
+            "--csv",
+            str(csv_path),
+            "--png",
+            str(png_path),
+            "--json",
+            str(json_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ds_proc.returncode == 0, f"generate_datasheet.py failed:\n{ds_proc.stderr}"
+    assert png_path.exists() and png_path.stat().st_size > 10_000
+    assert json_path.exists()
+
+    # Verify PNG image integrity & dimensions
+    with Image.open(png_path) as img:
+        assert img.format == "PNG"
+        assert img.width >= 1200 and img.height >= 800
+
+    # Verify extracted physics metrics match QDD-5010 6.5:1 simulator ground truth
+    metrics = json.loads(json_path.read_text(encoding="utf-8"))
+    expected_kt = (8.27 / 360.0) * 6.5 * 0.92  # ~0.13737 N*m/A
+    assert metrics["sample_count"] > 1000
+    assert metrics["kt_effective_nm_per_a"] == pytest.approx(expected_kt, rel=0.05)
+    assert metrics["kt_r2"] > 0.99
+    assert 10.0 <= metrics["backlash_arcmin"] <= 16.0  # Configured 13.0 arcmin deadzone
+    assert 5.0 <= metrics["step_rise_time_ms"] <= 200.0
+    assert metrics["estimated_bandwidth_hz"] > 1.0
+    assert metrics["temp_rise_c"] > 0.2
+    assert metrics["vbus_mean_v"] == pytest.approx(24.0, abs=0.1)
+

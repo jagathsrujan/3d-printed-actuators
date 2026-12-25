@@ -42,3 +42,31 @@ Three independent specialist agents (`mech-gear-analyst`, `cad-dfm-auditor`, `fi
 | **FW-C5** | Safety Interlocks & Current Sense | Missing `skip_align=true`, `1.5V` align PSU trip, unstable `P=1.2` PID, active PWM when disabled, no VBUS/NTC/watchdog | `skip_align=true`, `0.4V` align, `P=0.15/I=150`, DMA-safe `_readADCVoltageLowSide` VBUS (`187/18`) & NTC (`RT1=10k/R60=4.7k`), Hi-Z `motor.disable()`, 250 ms watchdog, `SafetySupervisor` state machine |
 | **FW-C6** | MIT Protocol Special Frames & Rounding | `0xFF..FC/FD/FE` decoded as `+12.5 rad / +11.98 N·m` violent torque; Python banker's rounding disagreed on 1,763/4,095 codes | Portable `mit_protocol.hpp` + `mit_can_codec.py`: special prefix checked first, `NaN`/`Inf` rejected, `floor(x+0.5)` bit-exact across **1,419 cross-language test vectors** (`g++ -std=c++17 -Wall -Wextra -Werror`) |
 | **DOC-C1** | MB1419 Sensor Header Label | Docs incorrectly called sensor header `J5` (`J5` is `VBUS+`!) | Corrected to **`J8`** across firmware & docs |
+
+---
+
+## Wave 3 — Independent Re-Audit & Firmware Flash/Host Upgrade (2026-12-25 19:30 UTC / 01:00 IST)
+
+### A. Wave 3 Firmware & Host Tooling Proofs (Implemented & Verified)
+
+| Subsystem | Deliverable | Deterministic Proof |
+|---|---|---|
+| **STM32G431 Flash Calibration** | `mit_protocol.hpp` IEEE CRC-32 + 48B `CalibrationRecord`, `b_g431_flash_cfg.hpp` (Bank 1 Page 63 `0x0801F800`, 64-bit doubleword write + read-back CRC verify), Serial `W`/`R` | `pio run` **EXIT 0** (`RAM 13.2% / 4,328 B`, `Flash 61.5% / 80,576 B`); `firmware.bin` ends at **`0x08013CD4`** (**`46.79 KB`** safe margin before Page 63); all **384 single-bit flips** rejected by `g++ -std=c++17 -Wall -Wextra -Werror` test harness |
+| **MT6701 Z-Index (`PB8`)** | Rising-edge EXTI ISR on `PB8` (`getIndexCount`, `getLastIndexRawCount`, `armOneShotIndexZero`) + live `S` telemetry | Linked in `firmware.elf` (`B_G431_TIM4_Encoder::onIndexIsr`) |
+| **Host Controller & Datasheet Gen** | `firmware/qdd_5010/host/qdd_host.py` (CAN + deterministic 6.5:1 physics simulator) & `generate_datasheet.py` (4-panel PNG + JSON) | `pytest tests/test_mit_protocol.py`: **4/4 PASSED** (`Kt` $R^2 > 0.99$, backlash arcmin, step bandwidth, thermal curve) |
+
+### B. Independent Wave 3 Mechanical & Assembly Realism Audit Findings (Queued for Wave 4)
+
+Independent re-verification confirmed **21/21 parts watertight**, **`0.000 mm³`** B-Rep collisions across `qdd5010`/`planetary`/`cycloidal`, and **full 360° dynamic gear-mesh clearance `> +0.11 mm`** (72 steps × 3 planets), while catching **7 real-world assembly/sourcing traps**:
+
+| ID | Actuator | Severity | Deterministic Proof (Found in Wave 3) |
+|---|---|---|---|
+| **ASM-C1** | `qdd5010` | CRITICAL | `sun_gear_hub` bottom blind M3 holes (`Ø3.00 mm`) have `0.00 mm` thread bite and M3 SHCS from inside 5010 bell collides with stator (`23.76 mm³`/bolt). Fix: 2× M3×6 bell grub drive pins + `6 mm` collar with radial M3 set-screw & hex nut trap. |
+| **ASM-C2** | `qdd5010` | CRITICAL | `output_carrier` rubs `657.98 mm²` of stationary `6808ZZ` outer race/shields; loose `Ø5.15 mm` through-holes let M5 pins/planets drop `3.5 mm` into spinning 5010 bell. Fix: `0.8 mm` inner-race relief step (`Ø40–Ø42.8 mm`), blind press-fit `Ø4.95 mm` pockets, + `2.5 mm` lower straddle `planet_retainer_ring` (3× M3×22). |
+| **ASM-C3** | `qdd5010` | CRITICAL | All 6 `M2.5` self-tapping pilot holes are `Ø2.50 mm` (`0.00 mm` bite). Fix: `Ø2.10 mm` (`r = 1.05 mm`). |
+| **ASM-C4** | `qdd5010` | CRITICAL | `6× M3 × 95 mm` SHCS is unavailable off-the-shelf in India. Fix: two-stage India-stocked fasteners (`6× M3 × 35 mm` rear + `6× M3 × 50 mm` front into opposing M3 heat-set inserts in `10 mm` scalloped `motor_stator_mount` ears). |
+| **ASM-M1** | `qdd5010` | MAJOR | `B-G431B-ESC1` has zero XY retention (`13.6 mm` rattle), standoffs hit bottom solder pads (`336.0 mm³`), and `15.0 mm` Z-bay pinches `220 µF` caps (`369.7 mm³`). Fix: 4 corner L-cradle pockets clearing solder ends, zip-tie slots, `17.5 mm` ESC Z-bay. |
+| **ASM-M2** | `qdd5010` | MAJOR | Stator phase-wire hole at `90°` drops onto `encoder_bridge` arm (`125.66 mm³`). Fix: rotate wire holes to `start_angle_deg=0.0` (drops into open `1792 mm²` `+X/-X` bays). |
+| **ASM-M3** | `harmonic` | MAJOR | Single `5 mm` `625ZZ` rollers sit `+3.25 mm` off-center (`56.3%` of teeth unbacked) and `Ø8.2 mm` seats/nuts rub bearing shields. Fix: `4× 625ZZ` (2 stacked/lobe = `10 mm` centered at `Z = 28.0 mm`, `83.3%` backed) + `Ø7.2 mm` inner-race seats & washer caps. |
+| **MECH-M5** | `planetary` | MEDIUM | `x_p = -0.30` undercuts `18T` planet (`x_min = -0.053`). Fix: `pressure_angle_deg: 25.0, x = 0` (`z_min = 11.20` -> zero undercut on both 12T & 18T). |
+| **THERM-N1** | `qdd5010` | INFO | `5010 360KV` @ `6.5:1`: continuous limit `5.05 A_rms` (`0.94 N·m`) in PETG vs `6.79 A_rms` (`1.26 N·m`) in PA-CF; `15 A_rms` peak burst = `2.79 N·m` (`<=15 s`); `PA-CF` stator mount strongly recommended above `1 N·m` continuous. |

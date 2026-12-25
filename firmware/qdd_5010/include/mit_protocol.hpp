@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace qdd {
 
@@ -339,6 +340,8 @@ class SafetySupervisor {
   uint8_t faults() const { return faults_; }
   bool isCalibrated() const { return calibrated_; }
   bool isWatchdogEnabled() const { return watchdog_enabled_; }
+  const SafetyConfig& config() const { return cfg_; }
+  void setConfig(const SafetyConfig& cfg) { cfg_ = cfg; }
 
   void latchFault(uint8_t fault_bit) {
     if (fault_bit == FAULT_NONE) {
@@ -494,6 +497,153 @@ inline DiagTelemetry unpack_diag_frame(const uint8_t data[8]) {
   d.temp_dc = static_cast<int16_t>(data[4] | (static_cast<uint16_t>(data[5]) << 8));
   d.iq_ma = static_cast<int16_t>(data[6] | (static_cast<uint16_t>(data[7]) << 8));
   return d;
+}
+
+// ---------------- Portable IEEE 802.3 CRC-32 & Flash Calibration Record ----------------
+
+static constexpr uint32_t CALIBRATION_MAGIC = 0x51444431u;  // "QDD1"
+static constexpr uint16_t CALIBRATION_VERSION = 1u;
+static constexpr uint32_t CALIBRATION_RECORD_SIZE = 48u;    // 6 x 64-bit STM32G4 doublewords
+
+/**
+ * Standard IEEE 802.3 CRC-32 (reflected polynomial 0xEDB88320, init 0xFFFFFFFF,
+ * final XOR 0xFFFFFFFF) — matches Python zlib.crc32(data) & 0xFFFFFFFF bit-for-bit.
+ */
+inline uint32_t crc32(const uint8_t* data, size_t len) {
+  uint32_t crc = 0xFFFFFFFFu;
+  for (size_t i = 0; i < len; ++i) {
+    crc ^= static_cast<uint32_t>(data[i]);
+    for (int bit = 0; bit < 8; ++bit) {
+      const uint32_t mask = static_cast<uint32_t>(-(static_cast<int32_t>(crc & 1u)));
+      crc = (crc >> 1) ^ (0xEDB88320u & mask);
+    }
+  }
+  return ~crc;
+}
+
+struct CalibrationRecord {
+  uint32_t magic = CALIBRATION_MAGIC;
+  uint16_t version = CALIBRATION_VERSION;
+  uint8_t node_id = 1u;
+  int8_t sensor_direction = 1;       // +1 (CW) or -1 (CCW)
+  float zero_electric_angle = 0.0f;  // [0, 2*pi] rad
+  float gear_ratio = 6.5f;
+  float current_limit_a = 4.0f;
+  float vbus_min_v = 9.0f;
+  float vbus_max_v = 27.5f;
+  float temp_max_c = 80.0f;
+  uint32_t crc32 = 0u;
+};
+
+namespace detail {
+
+inline void write_u16_le(uint8_t* dst, uint16_t v) {
+  dst[0] = static_cast<uint8_t>(v & 0xFFu);
+  dst[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+}
+
+inline void write_u32_le(uint8_t* dst, uint32_t v) {
+  dst[0] = static_cast<uint8_t>(v & 0xFFu);
+  dst[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+  dst[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+  dst[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+}
+
+inline void write_f32_le(uint8_t* dst, float f) {
+  uint32_t u = 0u;
+  std::memcpy(&u, &f, sizeof(u));
+  write_u32_le(dst, u);
+}
+
+inline uint16_t read_u16_le(const uint8_t* src) {
+  return static_cast<uint16_t>(src[0] | (static_cast<uint16_t>(src[1]) << 8));
+}
+
+inline uint32_t read_u32_le(const uint8_t* src) {
+  return static_cast<uint32_t>(src[0]) |
+         (static_cast<uint32_t>(src[1]) << 8) |
+         (static_cast<uint32_t>(src[2]) << 16) |
+         (static_cast<uint32_t>(src[3]) << 24);
+}
+
+inline float read_f32_le(const uint8_t* src) {
+  const uint32_t u = read_u32_le(src);
+  float f = 0.0f;
+  std::memcpy(&f, &u, sizeof(f));
+  return f;
+}
+
+}  // namespace detail
+
+inline void serialize_calibration(const CalibrationRecord& rec, uint8_t out[CALIBRATION_RECORD_SIZE]) {
+  std::memset(out, 0, CALIBRATION_RECORD_SIZE);
+  detail::write_u32_le(out + 0, CALIBRATION_MAGIC);
+  detail::write_u16_le(out + 4, CALIBRATION_VERSION);
+  out[6] = rec.node_id;
+  out[7] = static_cast<uint8_t>(rec.sensor_direction);
+  detail::write_f32_le(out + 8, rec.zero_electric_angle);
+  detail::write_f32_le(out + 12, rec.gear_ratio);
+  detail::write_f32_le(out + 16, rec.current_limit_a);
+  detail::write_f32_le(out + 20, rec.vbus_min_v);
+  detail::write_f32_le(out + 24, rec.vbus_max_v);
+  detail::write_f32_le(out + 28, rec.temp_max_c);
+  // Bytes 32..43 reserved (zero-initialized)
+  const uint32_t computed_crc = crc32(out, 44u);
+  detail::write_u32_le(out + 44, computed_crc);
+}
+
+inline bool deserialize_calibration(const uint8_t in[CALIBRATION_RECORD_SIZE], CalibrationRecord& out) {
+  const uint32_t magic = detail::read_u32_le(in + 0);
+  const uint16_t version = detail::read_u16_le(in + 4);
+  if (magic != CALIBRATION_MAGIC || version != CALIBRATION_VERSION) {
+    return false;
+  }
+
+  const uint32_t stored_crc = detail::read_u32_le(in + 44);
+  const uint32_t computed_crc = crc32(in, 44u);
+  if (stored_crc != computed_crc) {
+    return false;
+  }
+
+  CalibrationRecord rec = {};
+  rec.magic = magic;
+  rec.version = version;
+  rec.node_id = in[6];
+  rec.sensor_direction = static_cast<int8_t>(in[7]);
+  rec.zero_electric_angle = detail::read_f32_le(in + 8);
+  rec.gear_ratio = detail::read_f32_le(in + 12);
+  rec.current_limit_a = detail::read_f32_le(in + 16);
+  rec.vbus_min_v = detail::read_f32_le(in + 20);
+  rec.vbus_max_v = detail::read_f32_le(in + 24);
+  rec.temp_max_c = detail::read_f32_le(in + 28);
+  rec.crc32 = stored_crc;
+
+  if (rec.node_id < 1u || rec.node_id > 127u) {
+    return false;
+  }
+  if (rec.sensor_direction != 1 && rec.sensor_direction != -1) {
+    return false;
+  }
+  if (!std::isfinite(rec.zero_electric_angle) ||
+      rec.zero_electric_angle < 0.0f || rec.zero_electric_angle > 6.2832f) {
+    return false;
+  }
+  if (!std::isfinite(rec.gear_ratio) || rec.gear_ratio <= 0.0f || rec.gear_ratio > 500.0f) {
+    return false;
+  }
+  if (!std::isfinite(rec.current_limit_a) || rec.current_limit_a <= 0.0f || rec.current_limit_a > 40.0f) {
+    return false;
+  }
+  if (!std::isfinite(rec.vbus_min_v) || !std::isfinite(rec.vbus_max_v) ||
+      rec.vbus_min_v < 5.0f || rec.vbus_max_v <= rec.vbus_min_v || rec.vbus_max_v > 32.0f) {
+    return false;
+  }
+  if (!std::isfinite(rec.temp_max_c) || rec.temp_max_c < 30.0f || rec.temp_max_c > 125.0f) {
+    return false;
+  }
+
+  out = rec;
+  return true;
 }
 
 }  // namespace qdd

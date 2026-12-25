@@ -67,7 +67,23 @@ States: **`DISABLED` → `CALIBRATING` → `DISABLED` (Hi-Z coasting) → `ARMED
 3. **Unloaded motor test first (outside gearbox):**
    - Power from a **12 V, 2–3 A current-limited bench PSU** (`voltage_sensor_align = 0.4 V` draws ~1.6–2.5 A safely).
    - Verify serial boot log prints healthy `VBUS`, `Board NTC`, `FDCAN1 ready @ 1 Mbps`, and `FOC calibration complete -> DISABLED (Hi-Z)`.
-   - Send `S` to inspect live telemetry; spin the `5010` bell by hand and verify `Q` changes smoothly.
+   - Send `S` to inspect live telemetry (`IDX=<count>@<raw_cnt>` verifies `PB8` MT6701 Z-index pulses once per motor revolution).
+   - Send `W` while disarmed to persist FOC alignment (`sensor_direction`, `zero_electric_angle`, `gear_ratio`, limits) with IEEE CRC-32 into STM32G431CB **Flash Page 63 (`0x0801F800`)** — subsequent boots arm instantly without re-spinning! Send `R` to erase saved calibration.
    - Send `E1` to arm in bench mode (watchdog disabled for typing), twist bell to feel virtual spring (`Kp = 1.5`), send `P1.57` for a 90° move, send `E0` to release to Hi-Z.
 4. **Install into 6.5:1 QDD-5010 planetary gearbox:**
    - Bus voltage tracks `A_VBUS` automatically (12 V → 24 V SMPS / 6S LiPo). Raise `CURRENT_LIMIT_A` gradually from `4.0 A` → `12–15 A` while monitoring board NTC temperature via `S` or CAN diagnostic frame `0x100 + node_id`.
+
+---
+
+## Host Controller & Automated Engineering Datasheet CLI
+
+Run full characterization sweeps (hardware `socketcan`/`slcan` or built-in deterministic physics simulator `--backend sim`) and generate a 4-panel engineering datasheet PNG + JSON metrics:
+
+```bash
+# 1. Dry-run physics loopback characterization (zero hardware needed)
+python firmware/qdd_5010/host/qdd_host.py --backend sim --mode characterize --output telemetry.csv
+
+# 2. Generate 4-panel Actuator Engineering Datasheet PNG + JSON summary
+python firmware/qdd_5010/host/generate_datasheet.py --csv telemetry.csv --png datasheet.png --json metrics.json
+```
+
