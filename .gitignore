@@ -17,3 +17,7 @@ outputs/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Local Antigravity <-> Codex bridge session state & logs
+.codex_state/
+
